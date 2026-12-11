@@ -51,6 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Log writes are queued off the main thread; drain them before the process dies so
+        // the lines describing the shutdown are actually on disk.
+        AppLogger.shared.flush()
+        AppConfig.flushPendingSave()
         // Removing the breadcrumb is what tells the next launch this exit was deliberate.
         RuntimeStateMarker.markCleanExit()
     }
@@ -97,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 await group.next()
                 group.cancelAll()
             }
+            AppLogger.shared.flush()
             sender.reply(toApplicationShouldTerminate: true)
         }
 

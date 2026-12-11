@@ -28,7 +28,6 @@ struct AssetSummary: Identifiable {
     var status: AssetStatus
     var fingerprint: String?
     var immichAssetId: String?
-    var thumbnail: NSImage?
 
     var resolution: String? {
         guard let w = pixelWidth, let h = pixelHeight, w > 0, h > 0 else { return nil }

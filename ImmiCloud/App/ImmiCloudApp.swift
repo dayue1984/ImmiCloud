@@ -26,18 +26,19 @@ struct ImmiCloudApp: App {
                     HelpGuideView()
                 }
                 .task {
-                    // Start scheduler if auto-sync is enabled
-                    if appState.config.autoSyncEnabled {
-                        let scheduler = SyncScheduler(appState: appState)
-                        appState.syncScheduler = scheduler
-                        scheduler.start()
+                    // Reuse the instances: this closure runs again whenever the window
+                    // reappears, and building new ones dropped the old scheduler without
+                    // stopping it (timer + wake observer stayed alive, plus an extra scan).
+                    if appState.syncScheduler == nil {
+                        appState.syncScheduler = SyncScheduler(appState: appState)
                     }
+                    appState.syncScheduler?.start()
 
-                    // Setup menu bar
-                    let menuBar = MenuBarController(appState: appState)
-                    appState.menuBarController = menuBar
+                    if appState.menuBarController == nil {
+                        appState.menuBarController = MenuBarController(appState: appState)
+                    }
                     // The saved preference decides whether the icon appears at all.
-                    menuBar.applyVisibility()
+                    appState.menuBarController?.applyVisibility()
                 }
         }
         .windowStyle(.titleBar)

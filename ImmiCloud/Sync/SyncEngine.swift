@@ -6,6 +6,7 @@ import AppKit
 final class SyncEngine {
     private let appState: AppState
     private var checkpointCounter = 0
+    private var pendingCheckpointIds: [String] = []
     // PERF: the checkpoint rewrites the entire processed-id set each time.
     // Saving every 10 assets meant hundreds of MB–GBs of writes per large sync,
     // all encoded on the main actor. The ledger already records every upload,
@@ -259,7 +260,7 @@ final class SyncEngine {
                 let settled = await processAssetWithRetry(phAsset, client: client, isDryRun: isDryRun)
                 if settled {
                     processedIds.insert(phAsset.localIdentifier)
-                    saveCheckpointIfNeeded(processedIds: processedIds, totalAssets: fetchResult.assets.count, isDryRun: isDryRun)
+                    noteProcessed(phAsset.localIdentifier, totalAssets: fetchResult.assets.count, isDryRun: isDryRun)
                 }
             }
         } else {
@@ -288,7 +289,7 @@ final class SyncEngine {
                     // failures there made a resumed sync skip them for good.
                     if let completedId {
                         processedIds.insert(completedId)
-                        saveCheckpointIfNeeded(processedIds: processedIds, totalAssets: fetchResult.assets.count, isDryRun: isDryRun)
+                        noteProcessed(completedId, totalAssets: fetchResult.assets.count, isDryRun: isDryRun)
                     }
 
                     if index < assetsToProcess.count {
@@ -556,16 +557,20 @@ final class SyncEngine {
 
     // MARK: - Checkpoint
 
-    private func saveCheckpointIfNeeded(processedIds: Set<String>, totalAssets: Int, isDryRun: Bool) {
+    /// Batches newly processed ids and appends them to the checkpoint file. The previous
+    /// version re-encoded and rewrote the whole id set every 200 assets.
+    private func noteProcessed(_ id: String, totalAssets: Int, isDryRun: Bool) {
+        pendingCheckpointIds.append(id)
         checkpointCounter += 1
         guard checkpointCounter % checkpointInterval == 0 else { return }
-        let checkpoint = SyncCheckpoint(
-            processedAssetIds: processedIds,
+        let batch = pendingCheckpointIds
+        pendingCheckpointIds.removeAll(keepingCapacity: true)
+        SyncCheckpoint.append(
+            assetIds: batch,
             timestamp: Date(),
             totalAssets: totalAssets,
             isDryRun: isDryRun
         )
-        checkpoint.save()
     }
 
     // MARK: - Helpers

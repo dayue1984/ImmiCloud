@@ -113,12 +113,18 @@ final class AppState {
         // failing an hour later with "Sync failed". Guarded by isActive because a
         // prompt that cannot be shown (locked screen, launch at login) is recorded
         // as a refusal.
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.promptForPhotosIfNeeded() }
+        // One registration per process: block-based observers are retained by the centre
+        // until removed, and a second AppState (tests, or a rebuilt App struct) would add a
+        // second registration that outlives every instance it points at.
+        if !Self.didRegisterActivationObserver {
+            Self.didRegisterActivationObserver = true
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.promptForPhotosIfNeeded() }
+            }
         }
         promptForPhotosIfNeeded()
 
@@ -140,6 +146,27 @@ final class AppState {
             SnapshotManager.shared.start()
             snapshotManagerStarted = true
         }
+
+        // Background services belong to the process, not to a window. Started here because
+        // the root view's `.task` only runs once a window exists — launching to the menu bar
+        // (or with the window closed) left automatic sync switched off entirely.
+        if !Self.isRunningTests && !Self.backgroundServicesStarted {
+            Self.backgroundServicesStarted = true
+            let scheduler = SyncScheduler(appState: self)
+            syncScheduler = scheduler
+            scheduler.start()
+
+            let menuBar = MenuBarController(appState: self)
+            menuBarController = menuBar
+            menuBar.applyVisibility()
+        }
+    }
+
+    private static var didRegisterActivationObserver = false
+    private static var backgroundServicesStarted = false
+    private static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
     }
 
     // MARK: - Snapshots
@@ -331,7 +358,18 @@ final class AppState {
         var summaries: [AssetSummary] = []
         summaries.reserveCapacity(result.assets.count)
 
-        for phAsset in result.assets {
+        for (index, phAsset) in result.assets.enumerated() {
+            // 28k sequential resource lookups on the main actor left the window unresponsive
+            // during a scan. Yield regularly so the run loop can draw, and stop early when the
+            // caller's task was cancelled (quitting, or a newer scan started).
+            if index % 200 == 0 {
+                if Task.isCancelled {
+                    AppLogger.shared.info("Scan cancelled after \(index) assets", category: "Photos")
+                    isScanning = false
+                    return
+                }
+                await Task.yield()
+            }
             let resourceInfo = await PhotoLibraryService.shared.resourceInfo(for: phAsset)
 
             let mediaType: MediaType
@@ -418,19 +456,10 @@ final class AppState {
         }
     }
 
+    /// Kept for callers that only have the id at hand; the cache owns the storage and the
+    /// eviction policy, so no image ever ends up in `scannedAssets`.
     func loadThumbnail(for assetId: String) async {
-        guard let index = scannedAssets.firstIndex(where: { $0.id == assetId }),
-              scannedAssets[index].thumbnail == nil else { return }
-
-        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetId], options: nil)
-        guard let phAsset = fetchResult.firstObject else { return }
-
-        let thumbnailSize = CGSize(width: 120, height: 120)
-        if let image = await PhotoLibraryService.shared.requestThumbnail(for: phAsset, size: thumbnailSize) {
-            if let idx = scannedAssets.firstIndex(where: { $0.id == assetId }) {
-                scannedAssets[idx].thumbnail = image
-            }
-        }
+        _ = await ThumbnailCache.shared.thumbnail(for: assetId)
     }
 
     // MARK: - Helpers

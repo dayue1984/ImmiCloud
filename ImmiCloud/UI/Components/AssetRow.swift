@@ -3,11 +3,15 @@ import SwiftUI
 struct AssetRow: View {
     let asset: AssetSummary
 
+    /// The row holds its own thumbnail for as long as it is on screen; the shared cache is
+    /// the only long-lived copy, and it is bounded.
+    @State private var thumbnail: NSImage?
+
     var body: some View {
         HStack(spacing: 12) {
             // Thumbnail
             Group {
-                if let thumbnail = asset.thumbnail {
+                if let thumbnail {
                     Image(nsImage: thumbnail)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -70,5 +74,9 @@ struct AssetRow: View {
             StatusPill(status: asset.status)
         }
         .padding(.vertical, 4)
+        .task {
+            guard thumbnail == nil else { return }
+            thumbnail = await ThumbnailCache.shared.thumbnail(for: asset.localAssetId)
+        }
     }
 }

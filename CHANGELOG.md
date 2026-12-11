@@ -4,6 +4,42 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 
 ---
 
+## 1.0.5 — 2026-12-11
+
+### 中文
+
+**长期挂机稳定性与内存（一轮代码审查后的修复）。** 1.0.2 / 1.0.3 为过渡版本，1.0.4 的内存实验改动因收益不可复现已回滚，未发布。
+
+- 缩略图不再存进数据模型：`AssetSummary.thumbnail` 移除，改由 `ThumbnailCache`（`NSCache`，上限 600 张 / 48 MB）统一持有；列表行只在自己存活期间持有一份。此前每张 120×120 缩略图都写进 `scannedAssets`，28,812 张全滚过约 1.6 GB，且不离开页面不释放。
+- 调度器、菜单栏、快照三个后台组件不再重复创建：根视图 `.task` 重跑时复用已有实例，`SyncScheduler.start()`、`SnapshotManager.start()` 幂等，唤醒观察者只注册一次，启动后那次自动同步整个进程只做一次。日志里「同一进程两次 Scheduler started、两次全库扫描」「同一秒 4 次同名快照」的现象消失。
+- `MenuBarController` 的语言变更观察者改为保存 token 并在 `deinit` 移除；`AppState` 的 `didBecomeActive` 观察者每进程只注册一次（块式观察者会被通知中心长期持有）。
+- 历史记录分页：账本列表按 200 条/页从 SQL 读取（筛选也下推到 SQL），总数用 `COUNT`；此前一次性把 34,534 条读进 `@State` 再在 Swift 里过滤。
+- 服务器对账改为分页流式比对：遍历服务器资产页，只保留已见 id 集合与差异项，不再同时持有全量服务器列表与两本字典。
+- 上传支持取消：`Data` 路径补上 `withTaskCancellationHandler`（此前点「停止」仍会传完，直到 3600 秒资源超时，期间引擎与图数据全部被持有）。
+- 快照改用 SQLite `VACUUM INTO` 在数据库队列内生成：一致性快照，不再有「检查点与文件拷贝之间又被写入」的窗口；恢复前的自动备份同样处理。
+- 断点改为追加式 JSONL：每 200 个资产只追加一行一条 id，不再整份 `prettyPrinted` 重写（3 万资产同步时反复重编码约 1.5 MB）。旧格式仍可读。
+- 日志文件写入移到串行队列，退出时 `flush()`；配置写入合并为 400 ms 一次并在退出时冲刷（此前拖动滑块每格都原子写一次 `config.json`）。
+- 相簿同步批量化：本地相册资产链接改为一次事务写入，未同步链接的账本查询改为批量查询（此前每张照片一次往返）。
+- 扫描循环每 200 个资产 `Task.yield()` 并检查取消，扫描期间窗口不再卡住；`LogsView` / `PreviewView` 的过滤改为按需重算（搜索 150 ms 防抖）。
+
+### English
+
+**Long-run stability and memory, after a code review pass.** 1.0.2 / 1.0.3 were interim builds; the 1.0.4 memory experiment was reverted (no reproducible gain) and never released.
+
+- Thumbnails no longer live in the data model: `AssetSummary.thumbnail` is gone, replaced by `ThumbnailCache` (`NSCache`, 600 items / 48 MB); rows hold one image only while on screen. Previously every 120×120 thumbnail was written into `scannedAssets` — about 1.6 GB after scrolling all 28,812 assets, never released until the next full scan.
+- The scheduler, menu bar controller and snapshot manager are no longer rebuilt on every root-view `.task` run: existing instances are reused, `start()` is idempotent, the wake observer is registered once, and the launch sync runs once per process. The log no longer shows two `Scheduler started` lines or four same-second snapshots per process.
+- `MenuBarController` keeps and removes its language observer; `AppState` registers its activation observer once per process.
+- Ledger history is paged (200 rows, filtering pushed into SQL, count via `COUNT`) instead of loading 34,534 rows into `@State`.
+- Server reconciliation streams pages and keeps only a seen-id set plus the differences, instead of the full server list plus two dictionaries.
+- Uploads on the `Data` path can be cancelled (`withTaskCancellationHandler`); "Stop" previously waited out the 3600 s resource timeout.
+- Snapshots are produced with SQLite `VACUUM INTO` inside the database queue — consistent, with no window between checkpoint and copy.
+- The sync checkpoint is append-only JSONL (one id per line) instead of a pretty-printed document re-encoded every 200 assets; the old format still loads.
+- Log file writes moved to a serial queue with a flush on quit; config writes are coalesced over 400 ms and flushed on quit.
+- Album sync batches link inserts into one transaction and looks up ledger records in one query.
+- The scan loop yields every 200 assets and honors cancellation; `LogsView` / `PreviewView` filtering is recomputed on change with a 150 ms debounce.
+
+---
+
 ## 1.0.1 — 2026-12-11
 
 ### 中文

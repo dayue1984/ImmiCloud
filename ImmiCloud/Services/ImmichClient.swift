@@ -199,6 +199,12 @@ actor ImmichClient {
         self.decoder = JSONDecoder()
     }
 
+    deinit {
+        // The session keeps its delegate/connection pool alive; a client that is dropped
+        // (settings changed, server switched) used to leak both for the life of the process.
+        session.invalidateAndCancel()
+    }
+
     func updateCredentials(baseURL: String, apiKey: String) {
         self.baseURL = baseURL
         self.apiKey = apiKey
@@ -340,33 +346,42 @@ actor ImmichClient {
         fileName: String
     ) async throws -> (Data, URLResponse) {
         let stallThreshold: TimeInterval = 60
+        let box = UploadTaskBox()
 
-        return try await withCheckedThrowingContinuation { continuation in
-            let delegate = UploadProgressDelegate(continuation: continuation, stallThreshold: stallThreshold)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let delegate = UploadProgressDelegate(continuation: continuation, stallThreshold: stallThreshold)
 
-            let config = URLSessionConfiguration.default
-            config.timeoutIntervalForRequest = 60   // time between receiving any bytes
-            config.timeoutIntervalForResource = 3600 // hard cap for enormous files
+                let config = URLSessionConfiguration.default
+                config.timeoutIntervalForRequest = 60   // time between receiving any bytes
+                config.timeoutIntervalForResource = 3600 // hard cap for enormous files
 
-            // MUST be serial. A default OperationQueue is concurrent, and URLSession then
-            // dispatches this task's delegate callbacks (didSendBodyData / didReceive /
-            // didComplete) on several threads at once, racing on the delegate's state and
-            // crashing intermittently on long syncs (EXC_BAD_ACCESS / SIGABRT).
-            // Fix per upstream issue #2 / PR #4.
-            let delegateQueue = OperationQueue()
-            delegateQueue.maxConcurrentOperationCount = 1
-            delegateQueue.name = "com.immich-icloud.upload-delegate"
-            delegateQueue.qualityOfService = .utility
+                // MUST be serial. A default OperationQueue is concurrent, and URLSession then
+                // dispatches this task's delegate callbacks (didSendBodyData / didReceive /
+                // didComplete) on several threads at once, racing on the delegate's state and
+                // crashing intermittently on long syncs (EXC_BAD_ACCESS / SIGABRT).
+                // Fix per upstream issue #2 / PR #4.
+                let delegateQueue = OperationQueue()
+                delegateQueue.maxConcurrentOperationCount = 1
+                delegateQueue.name = "com.immich-icloud.upload-delegate"
+                delegateQueue.qualityOfService = .utility
 
-            let uploadSession = URLSession(
-                configuration: config,
-                delegate: delegate,
-                delegateQueue: delegateQueue
-            )
+                let uploadSession = URLSession(
+                    configuration: config,
+                    delegate: delegate,
+                    delegateQueue: delegateQueue
+                )
 
-            let task = uploadSession.uploadTask(with: request, from: body)
-            delegate.start(task: task, session: uploadSession, fileName: fileName)
-            task.resume()
+                let task = uploadSession.uploadTask(with: request, from: body)
+                delegate.start(task: task, session: uploadSession, fileName: fileName)
+                box.set(task)
+                task.resume()
+            }
+        } onCancel: {
+            // Same contract as the file-backed variant: Stop / a superseded run has to reach
+            // the URLSession task. Without this the photo kept uploading to completion while
+            // the awaiting task hung until the 3600 s resource timeout.
+            box.cancel()
         }
     }
 

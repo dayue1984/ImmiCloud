@@ -8,6 +8,11 @@ final class SyncScheduler {
     private var timer: Timer?
     private var wakeObserver: NSObjectProtocol?
 
+    /// The root view's `.task` runs again every time the window reappears, and each run used
+    /// to start a second scheduler: another wake observer, another repeating timer, and — via
+    /// the 5 s launch sync below — another full library scan. Both are now one-shot per process.
+    private static var didRunLaunchSync = false
+
     private(set) var nextSyncDate: Date?
     private(set) var isPaused: Bool = false
 
@@ -31,27 +36,34 @@ final class SyncScheduler {
     func start() {
         guard let appState, appState.config.autoSyncEnabled else { return }
 
-        // Observe system wake
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                AppLogger.shared.info("System woke — scheduling sync in 5s", category: "Scheduler")
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                await self.triggerSync()
+        // Observe system wake. Only once: a second registration would outlive the scheduler
+        // that created it and keep firing after that instance is gone.
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    AppLogger.shared.info("System woke — scheduling sync in 5s", category: "Scheduler")
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    await self.triggerSync()
+                }
             }
         }
 
         // Schedule recurring timer
         scheduleNextTimer()
 
-        // Auto-sync on launch (with 5s delay for startup)
-        Task {
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            await triggerSync()
+        // Auto-sync on launch (with 5s delay for startup). Once per process: re-running the
+        // root view must not queue another full scan.
+        if !Self.didRunLaunchSync {
+            Self.didRunLaunchSync = true
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                await self?.triggerSync()
+            }
         }
 
         AppLogger.shared.info("Scheduler started (interval: \(appState.config.syncIntervalMinutes)min)", category: "Scheduler")

@@ -104,10 +104,82 @@ struct AppConfig: Codable {
         return config
     }
 
+    /// Coalesced write. `save()` is called from `AppState.config`'s `didSet`, which fires on
+    /// every keystroke and every slider tick — dragging the interval slider used to rewrite
+    /// and fsync the JSON file dozens of times. Writes are now merged over 400 ms;
+    /// `flushPendingSave()` covers termination.
     func save() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
         guard let data = try? encoder.encode(self) else { return }
-        try? data.write(to: Self.configURL, options: .atomic)
+        AppConfig.scheduleWrite(data)
+    }
+
+    /// Immediate write, bypassing the coalescing window.
+    func saveNow() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .prettyPrinted
+        guard let data = try? encoder.encode(self) else { return }
+        AppConfig.writeNow(data)
+    }
+
+    private static let writeQueue = DispatchQueue(label: "com.immicloud.config-write", qos: .utility)
+    nonisolated(unsafe) private static var pendingWrite: DispatchWorkItem?
+    nonisolated(unsafe) private static var pendingData: Data?
+    private static let lock = NSLock()
+
+    private static func scheduleWrite(_ data: Data) {
+        let item = DispatchWorkItem { writeNow(data) }
+        lock.lock()
+        pendingWrite?.cancel()
+        pendingWrite = item
+        pendingData = data
+        lock.unlock()
+        writeQueue.asyncAfter(deadline: .now() + 0.4, execute: item)
+    }
+
+    private static func writeNow(_ data: Data) {
+        try? data.write(to: configURL, options: .atomic)
+        cacheLock.lock()
+        cachedStamp = nil
+        cacheLock.unlock()
+    }
+
+    /// Runs any queued write synchronously. Called from `applicationWillTerminate` so a
+    /// setting changed in the last instant before quit is not lost.
+    static func flushPendingSave() {
+        lock.lock()
+        let data = pendingData
+        pendingData = nil
+        pendingWrite?.cancel()
+        pendingWrite = nil
+        lock.unlock()
+        if let data {
+            writeNow(data)
+        }
+    }
+
+    /// `AppConfig.load()` decodes the whole JSON file. `LedgerStore.databaseURL` is read on
+    /// every database access, so the decode is memoised against the file's mtime + size.
+    nonisolated(unsafe) private static var cachedConfig: AppConfig?
+    nonisolated(unsafe) private static var cachedStamp: String?
+    private static let cacheLock = NSLock()
+
+    static func loadCached() -> AppConfig {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: configURL.path)
+        let stamp = "\((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)-\((attributes?[.size] as? Int) ?? 0)"
+        cacheLock.lock()
+        if let cachedConfig, cachedStamp == stamp {
+            cacheLock.unlock()
+            return cachedConfig
+        }
+        cacheLock.unlock()
+
+        let config = load()
+        cacheLock.lock()
+        cachedConfig = config
+        cachedStamp = stamp
+        cacheLock.unlock()
+        return config
     }
 }

@@ -6,25 +6,37 @@ struct LogsView: View {
     @State private var filterLevel: LogEvent.LogLevel? = nil
     @State private var searchText: String = ""
 
-    private var filteredEvents: [LogEvent] {
-        appState.logEvents.filter { event in
+    /// The filtered array is materialised only when the query, the level filter or the log
+    /// buffer actually changes. It used to be recomputed inside `body`, which during a sync
+    /// means once per log line — 5,000 strings lowercased per frame.
+    @State private var visibleEvents: [LogEvent] = []
+    @State private var recomputeTask: Task<Void, Never>?
+
+    private func filteredEvents() -> [LogEvent] {
+        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        return appState.logEvents.filter { event in
             if let level = filterLevel, event.level != level {
                 return false
             }
-            if !searchText.isEmpty {
-                let query = searchText.lowercased()
-                return event.message.lowercased().contains(query) ||
-                       event.category.lowercased().contains(query)
+            guard !query.isEmpty else { return true }
+            return event.message.lowercased().contains(query) ||
+                   event.category.lowercased().contains(query)
+        }
+    }
+
+    private func scheduleRecompute(debounce: Bool) {
+        recomputeTask?.cancel()
+        recomputeTask = Task { @MainActor in
+            if debounce {
+                try? await Task.sleep(nanoseconds: 150_000_000)
             }
-            return true
+            guard !Task.isCancelled else { return }
+            visibleEvents = filteredEvents()
         }
     }
 
     var body: some View {
-        // Compute the filtered list once per update; the body used to call the computed
-        // property four times, re-filtering the whole buffer on every one of them.
-        let visibleEvents = filteredEvents
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             // Toolbar
             HStack {
                 Text(T("Logs"))
@@ -64,6 +76,7 @@ struct LogsView: View {
                 Button {
                     appState.logEvents.removeAll()
                     AppLogger.shared.clear()
+                    scheduleRecompute(debounce: false)
                 } label: {
                     Label(T("Clear"), systemImage: "trash")
                 }
@@ -72,6 +85,9 @@ struct LogsView: View {
                 .help(T("Remove all log events from the current session"))
             }
             .padding(24)
+            .onChange(of: searchText) { _, _ in scheduleRecompute(debounce: true) }
+            .onChange(of: filterLevel) { _, _ in scheduleRecompute(debounce: false) }
+            .onChange(of: appState.logEvents.count) { _, _ in scheduleRecompute(debounce: true) }
 
             Divider()
 
@@ -141,6 +157,7 @@ struct LogsView: View {
                 .padding(.vertical, 6)
             }
         }
+        .task { scheduleRecompute(debounce: false) }
     }
 
     private func colorForLevel(_ level: LogEvent.LogLevel) -> Color {

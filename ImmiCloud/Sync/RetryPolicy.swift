@@ -71,22 +71,121 @@ struct SyncCheckpoint: Codable {
         return dir.appendingPathComponent("sync-checkpoint.json")
     }
 
-    func save() {
+    /// Header line of the on-disk format: one JSON object, then one asset id per line.
+    private struct Header: Codable {
+        let timestamp: Date
+        let totalAssets: Int
+        let isDryRun: Bool
+    }
+
+    private static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = .prettyPrinted
         encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(self) else { return }
-        try? data.write(to: Self.checkpointURL, options: .atomic)
+        return encoder
+    }
+
+    private static func decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    /// Full rewrite. Kept for the first write of a run and for tests; the sync loop uses
+    /// `append(assetIds:...)`, which is O(new ids) instead of O(all ids).
+    func save() {
+        var text = ""
+        let header = Header(timestamp: timestamp, totalAssets: totalAssets, isDryRun: isDryRun)
+        if let data = try? Self.encoder().encode(header), let line = String(data: data, encoding: .utf8) {
+            text += line + "\n"
+        }
+        for id in processedAssetIds {
+            text += id + "\n"
+        }
+        Self.ensureDirectory()
+        try? text.data(using: .utf8)?.write(to: Self.checkpointURL, options: .atomic)
+    }
+
+    /// Appends newly processed ids to the checkpoint file, writing the header first if the
+    /// file does not exist yet. The old format was a pretty-printed JSON document that had to
+    /// be re-encoded in full every 200 assets — a 30k-asset sync wrote hundreds of megabytes
+    /// (and re-encoded ~1.5 MB each time) to leave behind a file that only needs the ids.
+    private static func ensureDirectory() {
+        let fm = FileManager.default
+        let directory = checkpointURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: checkpointURL.path) {
+            fm.createFile(atPath: checkpointURL.path, contents: nil)
+        }
+    }
+
+    static func append(assetIds: [String], timestamp: Date, totalAssets: Int, isDryRun: Bool) {
+        guard !assetIds.isEmpty else { return }
+        let url = checkpointURL
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Size has to be read before the file is created — creating it first made `exists`
+        // true and the header was never written.
+        let existingSize = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        var text = ""
+        if existingSize == 0 {
+            let header = Header(timestamp: timestamp, totalAssets: totalAssets, isDryRun: isDryRun)
+            if let data = try? encoder().encode(header), let line = String(data: data, encoding: .utf8) {
+                text += line + "\n"
+            }
+            if !fm.fileExists(atPath: url.path) {
+                fm.createFile(atPath: url.path, contents: nil)
+            }
+        } else if let handle = try? FileHandle(forReadingFrom: url) {
+            // A crash between writes can leave a half-written last line; trim it before
+            // appending so the file stays parseable.
+            let size = (try? handle.seekToEnd()) ?? 0
+            let tailLength = UInt64(min(512, size))
+            try? handle.seek(toOffset: size - tailLength)
+            let tail = (try? handle.readToEnd()) ?? Data()
+            try? handle.close()
+            if let last = tail.last, last != UInt8(ascii: "\n") {
+                // Last chunk was not terminated — rewrite the file without that fragment.
+                truncateToLastNewline(url)
+            }
+        }
+        for id in assetIds {
+            text += id + "\n"
+        }
+        guard !text.isEmpty else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(text.utf8))
+            try? handle.close()
+        }
+    }
+
+    private static func truncateToLastNewline(_ url: URL) {
+        guard let data = try? Data(contentsOf: url),
+              let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return }
+        try? data.prefix(through: lastNewline).write(to: url, options: .atomic)
     }
 
     static func load() -> SyncCheckpoint? {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: checkpointURL),
-              let checkpoint = try? decoder.decode(SyncCheckpoint.self, from: data) else {
+        guard let data = try? Data(contentsOf: checkpointURL) else { return nil }
+
+        // Legacy: a single pretty-printed JSON document from older builds.
+        if let legacy = try? decoder().decode(SyncCheckpoint.self, from: data) {
+            return legacy
+        }
+
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        guard let headerLine = lines.first,
+              let header = try? decoder().decode(Header.self, from: Data(headerLine.utf8)) else {
             return nil
         }
-        return checkpoint
+        lines.removeFirst()
+        return SyncCheckpoint(
+            processedAssetIds: Set(lines.map(String.init)),
+            timestamp: header.timestamp,
+            totalAssets: header.totalAssets,
+            isDryRun: header.isDryRun
+        )
     }
 
     static func clear() {

@@ -5,7 +5,6 @@ struct SyncHistoryView: View {
     @State private var selectedTab = HistoryTab.sessions
     @State private var sessions: [SyncSession] = []
     @State private var summary: SyncSessionSummary?
-    @State private var ledgerRecords: [LedgerRecord] = []
     @State private var filterStatus: AssetStatus?
     @State private var isLoading = true
     @State private var selectedSession: SyncSession?

@@ -29,63 +29,64 @@ actor ReconciliationEngine {
             AppLogger.shared.info("Starting server reconciliation...", category: "Reconciliation")
         }
 
-        // Step 1: Fetch all assets from Immich that we uploaded (deviceId = "Immich-iCloud-macOS")
-        let serverAssets = try await client.getAllOurAssets()
-        let serverCount = serverAssets.count
-        Task { @MainActor in
-            AppLogger.shared.info("Found \(serverCount) assets on server with our device ID", category: "Reconciliation")
-        }
-
-        // Step 2: Load all uploaded records from our ledger
+        // Step 1: Load our uploaded records first. This is the smaller side (one row per
+        // upload, no per-page JSON decode) and it is what the server pages are matched against.
         let uploadedRecords = try await LedgerStore.shared.records(withStatus: .uploaded)
         let uploadedCount = uploadedRecords.count
         Task { @MainActor in
             AppLogger.shared.info("Found \(uploadedCount) uploaded records in ledger", category: "Reconciliation")
         }
 
-        // Create lookup maps
-        let serverById: [String: ImmichAssetSummary] = Dictionary(
-            serverAssets.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-
-        let ledgerByImmichId: [String: LedgerRecord] = Dictionary(
-            uploadedRecords.compactMap { record -> (String, LedgerRecord)? in
-                guard let immichId = record.immichAssetId else { return nil }
-                return (immichId, record)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-
-        // Step 3: Find orphaned assets (on server, not in ledger)
-        var orphanedOnServer: [ImmichAssetSummary] = []
-        for serverAsset in serverAssets {
-            if ledgerByImmichId[serverAsset.id] == nil {
-                orphanedOnServer.append(serverAsset)
-            }
+        var ledgerByImmichId: [String: LedgerRecord] = [:]
+        ledgerByImmichId.reserveCapacity(uploadedRecords.count)
+        for record in uploadedRecords {
+            guard let immichId = record.immichAssetId else { continue }
+            ledgerByImmichId[immichId] = record
         }
 
-        // Step 4: Find missing assets (in ledger, not on server)
+        // Step 2: Walk the server page by page instead of materialising every asset first.
+        // The old version held the whole server list plus two lookup dictionaries (≈60–100 MB
+        // for a 28k-asset library) at the same time, and the whole result then stayed alive in
+        // the SwiftUI view state.
+        var orphanedOnServer: [ImmichAssetSummary] = []
+        var checksumMismatches: [(local: LedgerRecord, server: ImmichAssetSummary)] = []
+        var seenOnServer = Set<String>()
+        seenOnServer.reserveCapacity(uploadedRecords.count)
+
+        let pageSize = 1_000
+        var page = 1
+        var serverCount = 0
+        while true {
+            try Task.checkCancellation()
+            let result = try await client.searchAssets(page: page, pageSize: pageSize)
+            serverCount += result.items.count
+
+            for serverAsset in result.items {
+                seenOnServer.insert(serverAsset.id)
+                if let record = ledgerByImmichId[serverAsset.id] {
+                    if let serverChecksum = serverAsset.checksum,
+                       !checksumsMatch(record.serverChecksum, serverChecksum) {
+                        checksumMismatches.append((local: record, server: serverAsset))
+                    }
+                } else {
+                    orphanedOnServer.append(serverAsset)
+                }
+            }
+
+            if result.items.count < pageSize || result.nextPage == nil { break }
+            page += 1
+        }
+
+        Task { @MainActor in
+            AppLogger.shared.info("Found \(serverCount) assets on server with our device ID", category: "Reconciliation")
+        }
+
+        // Step 3: Anything still marked uploaded in the ledger but absent from the server.
         var missingFromServer: [LedgerRecord] = []
         for record in uploadedRecords {
             guard let immichId = record.immichAssetId else { continue }
-            if serverById[immichId] == nil {
+            if !seenOnServer.contains(immichId) {
                 missingFromServer.append(record)
-            }
-        }
-
-        // Step 5: Find checksum mismatches.
-        // Compare Immich's own base64 SHA-1 (captured at upload time) against what the
-        // server reports now. Records written before that column existed have no stored
-        // checksum and are skipped rather than flagged.
-        var checksumMismatches: [(LedgerRecord, ImmichAssetSummary)] = []
-        for record in uploadedRecords {
-            guard let immichId = record.immichAssetId,
-                  let serverAsset = serverById[immichId],
-                  let serverChecksum = serverAsset.checksum else { continue }
-
-            if !checksumsMatch(record.serverChecksum, serverChecksum) {
-                checksumMismatches.append((record, serverAsset))
             }
         }
 

@@ -15,7 +15,7 @@ actor LedgerStore {
 
     static var databaseURL: URL {
         // Check for custom database path
-        if let customPath = AppConfig.load().customDatabasePath,
+        if let customPath = AppConfig.loadCached().customDatabasePath,
            !customPath.isEmpty {
             let customDir = URL(fileURLWithPath: customPath)
             try? FileManager.default.createDirectory(at: customDir, withIntermediateDirectories: true)
@@ -340,6 +340,17 @@ actor LedgerStore {
         }
     }
 
+    /// Row count for the paged history footer. Counts in SQL; the UI no longer needs the
+    /// full table in memory just to show "x of y".
+    func countRecords(status: AssetStatus?) throws -> Int {
+        try db().read { db in
+            if let status {
+                return try LedgerRecord.filter(Column("status") == status.rawValue).fetchCount(db)
+            }
+            return try LedgerRecord.fetchCount(db)
+        }
+    }
+
     func records(withStatus status: AssetStatus) throws -> [LedgerRecord] {
         try db().read { db in
             try LedgerRecord
@@ -484,6 +495,24 @@ actor LedgerStore {
                 pendingCount: counts[AssetStatus.new.rawValue] ?? 0,
                 ignoredCount: counts[AssetStatus.ignored.rawValue] ?? 0
             )
+        }
+    }
+
+    /// Writes a consistent copy of the database using SQLite's own `VACUUM INTO`.
+    ///
+    /// The snapshot used to be a `FileManager.copyItem` of the live file from a detached
+    /// task: any write landing between the checkpoint and the copy (or during it) produced a
+    /// torn or stale backup that only showed up when someone tried to restore it. `VACUUM
+    /// INTO` runs inside the database queue, so no writer can be mid-transaction, and the
+    /// result is a compacted single file.
+    func writeSnapshot(to destinationURL: URL) throws {
+        let path = destinationURL.path
+        // `write {}` wraps the block in a transaction, and SQLite refuses to VACUUM inside
+        // one ("cannot VACUUM from within a transaction"). `writeWithoutTransaction` keeps
+        // the exclusive access GRDB provides without opening a transaction.
+        try db().writeWithoutTransaction { db in
+            try? FileManager.default.removeItem(atPath: path)
+            try db.execute(sql: "VACUUM INTO ?", arguments: [path])
         }
     }
 

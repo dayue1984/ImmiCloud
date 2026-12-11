@@ -50,10 +50,13 @@ actor AlbumSyncEngine {
         // Step 2: Fetch assets from local album
         let localAssetIds = await fetchLocalAlbumAssetIds(localAlbumId: updated.localAlbumId)
 
-        // Step 3: Add asset links to database
-        for localAssetId in localAssetIds {
-            guard let mappingId = updated.id else { continue }
-            try await LedgerStore.shared.addAlbumAssetLink(albumMappingId: mappingId, localAssetId: localAssetId)
+        // Step 3: Add asset links to database — one transaction for the whole album.
+        // This used to be one INSERT round-trip (plus an await hop) per photo.
+        if let mappingId = updated.id, !localAssetIds.isEmpty {
+            try await LedgerStore.shared.addAlbumAssetLinks(
+                albumMappingId: mappingId,
+                localAssetIds: localAssetIds
+            )
         }
 
         // Step 4: Get unsynced assets that have been uploaded to Immich
@@ -67,14 +70,16 @@ actor AlbumSyncEngine {
         var immichAssetIds: [String] = []
         var syncedLocalIds: [String] = []
 
+        // Batch lookup: one query (chunked internally) instead of one per linked asset.
+        let ledgerByLocalId = try await LedgerStore.shared.recordsForAssets(
+            localAssetIds: unsyncedLinks.map(\.localAssetId)
+        )
         for link in unsyncedLinks {
-            // Look up the Immich asset ID from our ledger
-            if let ledgerRecord = try await LedgerStore.shared.record(forLocalAssetId: link.localAssetId),
-               ledgerRecord.status == AssetStatus.uploaded.rawValue,
-               let immichAssetId = ledgerRecord.immichAssetId {
-                immichAssetIds.append(immichAssetId)
-                syncedLocalIds.append(link.localAssetId)
-            }
+            guard let ledgerRecord = ledgerByLocalId[link.localAssetId],
+                  ledgerRecord.status == AssetStatus.uploaded.rawValue,
+                  let immichAssetId = ledgerRecord.immichAssetId else { continue }
+            immichAssetIds.append(immichAssetId)
+            syncedLocalIds.append(link.localAssetId)
         }
 
         // Step 6: Add assets to Immich album

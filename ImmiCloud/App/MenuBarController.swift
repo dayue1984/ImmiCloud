@@ -7,6 +7,9 @@ final class MenuBarController {
     private var statusItem: NSStatusItem?
     private var refreshTimer: Timer?
     private weak var appState: AppState?
+    /// Block-based observers are retained by NotificationCenter until removed explicitly;
+    /// the token was dropped before, so every rebuilt controller leaked one registration.
+    nonisolated(unsafe) private var languageObserver: NSObjectProtocol?
 
     enum MenuBarIconState {
         case idle
@@ -18,10 +21,16 @@ final class MenuBarController {
 
     init(appState: AppState) {
         self.appState = appState
-        NotificationCenter.default.addObserver(
+        languageObserver = NotificationCenter.default.addObserver(
             forName: .languageDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.rebuildMenu() }
+        }
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
         }
     }
 

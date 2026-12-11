@@ -44,6 +44,10 @@ final class SnapshotManager {
     // MARK: - Lifecycle
 
     func start() {
+        // Another start() used to leave the previous timer running, so two or three hourly
+        // jobs copied the whole database at the same moment (visible in the log as several
+        // "Created snapshot" lines with the same filename).
+        guard timer == nil else { return }
         createSnapshotsDirectory()
 
         // Create initial snapshot
@@ -72,35 +76,20 @@ final class SnapshotManager {
 
     func createSnapshot() async {
         do {
-            // 1. Checkpoint WAL to ensure all data is in the main file
-            try await LedgerStore.shared.checkpoint(truncate: true)
-
-            // 2. Generate snapshot filename with timestamp
+            // 1. Generate snapshot filename with timestamp
             let timestamp = Self.filenameFormatter.string(from: Date())
             let snapshotName = "ledger-\(timestamp).sqlite"
             let snapshotURL = snapshotsDirectory.appendingPathComponent(snapshotName)
 
-            // 3. Copy the database file
-            let sourceURL = LedgerStore.databaseURL
-            guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            guard FileManager.default.fileExists(atPath: LedgerStore.databaseURL.path) else {
                 AppLogger.shared.warning("Cannot create snapshot: database file not found", category: "Snapshot")
                 return
             }
 
-            // Copying a 100 MB+ database on the main actor froze the UI every hour.
-            try await Task.detached(priority: .utility) {
-                // Two launches in the same second can pick the same filename; replace
-                // instead of failing with "item already exists".
-                try? FileManager.default.removeItem(at: snapshotURL)
-                try FileManager.default.copyItem(at: sourceURL, to: snapshotURL)
-                // copyItem carries the source file's timestamps over. Without restamping,
-                // a fresh snapshot looks like the oldest one and pruneSnapshots() deletes
-                // the backup it just made.
-                try? FileManager.default.setAttributes(
-                    [.creationDate: Date(), .modificationDate: Date()],
-                    ofItemAtPath: snapshotURL.path
-                )
-            }.value
+            // 2. Consistent copy via `VACUUM INTO`, executed inside the database queue.
+            // A plain file copy of a database that is still being written can produce a
+            // torn snapshot — the kind that only fails months later, during a restore.
+            try await LedgerStore.shared.writeSnapshot(to: snapshotURL)
 
             AppLogger.shared.info("Created snapshot: \(snapshotName)", category: "Snapshot")
 
@@ -193,12 +182,7 @@ final class SnapshotManager {
 
         let currentURL = LedgerStore.databaseURL
         if FileManager.default.fileExists(atPath: currentURL.path) {
-            try await LedgerStore.shared.checkpoint(truncate: true)
-            let source = currentURL
-            let destination = backupURL
-            try await Task.detached(priority: .userInitiated) {
-                try FileManager.default.copyItem(at: source, to: destination)
-            }.value
+            try await LedgerStore.shared.writeSnapshot(to: backupURL)
             AppLogger.shared.info("Created pre-restore backup: \(backupName)", category: "Snapshot")
         }
 

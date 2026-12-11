@@ -6,7 +6,6 @@ struct SelectiveSyncView: View {
     @State private var assets: [PHAsset] = []
     @State private var selectedIds: Set<String> = []
     @State private var isLoading = false
-    @State private var thumbnails: [String: NSImage] = [:]
     @State private var searchText = ""
     @State private var showOnlySelected = false
 
@@ -123,7 +122,6 @@ struct SelectiveSyncView: View {
                 ForEach(filteredAssets, id: \.localIdentifier) { asset in
                     AssetThumbnailCell(
                         asset: asset,
-                        thumbnail: thumbnails[asset.localIdentifier],
                         isSelected: selectedIds.contains(asset.localIdentifier),
                         onToggle: { toggleSelection(asset) },
                         onLoadThumbnail: { await loadThumbnail(for: asset) }
@@ -201,10 +199,7 @@ struct SelectiveSyncView: View {
     }
 
     private func loadThumbnail(for asset: PHAsset) async {
-        guard thumbnails[asset.localIdentifier] == nil else { return }
-        if let thumbnail = await PhotoLibraryService.shared.requestThumbnail(for: asset, size: CGSize(width: 120, height: 120)) {
-            thumbnails[asset.localIdentifier] = thumbnail
-        }
+        _ = await ThumbnailCache.shared.thumbnail(for: asset.localIdentifier)
     }
 }
 
@@ -212,8 +207,12 @@ struct SelectiveSyncView: View {
 
 private struct AssetThumbnailCell: View {
     let asset: PHAsset
-    let thumbnail: NSImage?
     let isSelected: Bool
+
+    /// Held only while the cell is alive; the shared cache keeps the last few hundred so
+    /// scrolling back does not re-request. The grid used to write into an unbounded
+    /// `[String: NSImage]` dictionary that lived as long as the view did.
+    @State private var thumbnail: NSImage?
     let onToggle: () -> Void
     let onLoadThumbnail: () async -> Void
 
@@ -271,7 +270,8 @@ private struct AssetThumbnailCell: View {
         }
         .buttonStyle(.plain)
         .task {
-            await onLoadThumbnail()
+            guard thumbnail == nil else { return }
+            thumbnail = await ThumbnailCache.shared.thumbnail(for: asset.localIdentifier)
         }
     }
 

@@ -408,9 +408,10 @@ struct SettingsView: View {
                     .help(T("Automatically sync on a timer, on app launch, and after system wake"))
                     .onChange(of: appState.config.autoSyncEnabled) { _, enabled in
                         if enabled {
-                            let scheduler = SyncScheduler(appState: appState)
-                            appState.syncScheduler = scheduler
-                            scheduler.start()
+                            if appState.syncScheduler == nil {
+                                appState.syncScheduler = SyncScheduler(appState: appState)
+                            }
+                            appState.syncScheduler?.start()
                         } else {
                             appState.syncScheduler?.stop()
                             appState.syncScheduler = nil

@@ -10,16 +10,34 @@ struct PreviewView: View {
     @State private var filterType: MediaTypeFilter = .all
     @State private var selectedAssetId: String?
 
-    private var filteredAssets: [AssetSummary] {
-        appState.scannedAssets.filter { asset in
-            if filterType == .photos && asset.mediaType != .photo { return false }
-            if filterType == .videos && asset.mediaType != .video { return false }
-            if !searchText.isEmpty {
-                let q = searchText.lowercased()
-                return asset.filename.lowercased().contains(q) ||
-                       asset.localAssetId.lowercased().contains(q)
+    /// Rebuilt only when the query, the media filter or the library actually changes.
+    /// As a computed property this filtered (and lowercased) all 28k filenames on every body
+    /// evaluation — including every scroll tick, because the list reads `filteredAssets.count`
+    /// in its header too.
+    @State private var filteredAssets: [AssetSummary] = []
+    @State private var filterTask: Task<Void, Never>?
+
+    private func rebuildFiltered(debounce: Bool) {
+        filterTask?.cancel()
+        filterTask = Task { @MainActor in
+            if debounce {
+                try? await Task.sleep(nanoseconds: 150_000_000)
             }
-            return true
+            guard !Task.isCancelled else { return }
+            let type = filterType
+            let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+            let source = appState.scannedAssets
+            if type == .all && query.isEmpty {
+                filteredAssets = source
+                return
+            }
+            filteredAssets = source.filter { asset in
+                if type == .photos && asset.mediaType != .photo { return false }
+                if type == .videos && asset.mediaType != .video { return false }
+                guard !query.isEmpty else { return true }
+                return asset.filename.lowercased().contains(query) ||
+                       asset.localAssetId.lowercased().contains(query)
+            }
         }
     }
 
@@ -36,6 +54,10 @@ struct PreviewView: View {
                 assetListView
             }
         }
+        .task { rebuildFiltered(debounce: false) }
+        .onChange(of: searchText) { _, _ in rebuildFiltered(debounce: true) }
+        .onChange(of: filterType) { _, _ in rebuildFiltered(debounce: false) }
+        .onChange(of: appState.scannedAssets.count) { _, _ in rebuildFiltered(debounce: false) }
     }
 
     // MARK: - Toolbar
@@ -154,9 +176,6 @@ struct PreviewView: View {
                 List(filteredAssets, selection: $selectedAssetId) { asset in
                     AssetRow(asset: asset)
                         .tag(asset.id)
-                        .task {
-                            await appState.loadThumbnail(for: asset.id)
-                        }
                 }
                 .listStyle(.plain)
                 .frame(minWidth: 350)
@@ -192,6 +211,7 @@ struct AssetDetailView: View {
     let asset: AssetSummary
 
     @State private var player: AVPlayer?
+    @State private var detailThumbnail: NSImage?
     @State private var isLoadingVideo = false
     @State private var showNeverUploadConfirm = false
     @State private var showForceReUploadConfirm = false
@@ -204,6 +224,10 @@ struct AssetDetailView: View {
                     .frame(height: asset.mediaType == .video ? 300 : nil)
                     .frame(maxHeight: asset.mediaType == .video ? 300 : 250)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .task {
+                        guard asset.mediaType != .video, detailThumbnail == nil else { return }
+                        detailThumbnail = await ThumbnailCache.shared.thumbnail(for: asset.localAssetId)
+                    }
 
                 StatusPill(status: asset.status)
 
@@ -341,7 +365,7 @@ struct AssetDetailView: View {
                     }
             }
         } else {
-            if let thumb = asset.thumbnail {
+            if let thumb = detailThumbnail {
                 Image(nsImage: thumb)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
