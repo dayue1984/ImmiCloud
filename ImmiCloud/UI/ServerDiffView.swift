@@ -406,7 +406,7 @@ struct ServerDiffView: View {
             result = try await engine.reconcile()
             selectedOrphanIds.removeAll()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = ErrorText.describe(error)
         }
     }
 
@@ -422,7 +422,7 @@ struct ServerDiffView: View {
             // Re-run reconciliation to refresh
             await runReconciliation()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = ErrorText.describe(error)
         }
     }
 }

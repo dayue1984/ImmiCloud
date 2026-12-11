@@ -96,7 +96,7 @@ final class SnapshotManager {
             // 4. Prune old snapshots
             pruneSnapshots()
         } catch {
-            AppLogger.shared.error("Failed to create snapshot: \(error.localizedDescription)", category: "Snapshot")
+            AppLogger.shared.error("Failed to create snapshot: \(ErrorText.describe(error))", category: "Snapshot")
         }
     }
 
@@ -130,7 +130,7 @@ final class SnapshotManager {
                 try FileManager.default.removeItem(at: snapshot.url)
                 AppLogger.shared.info("Pruned old snapshot: \(snapshot.url.lastPathComponent)", category: "Snapshot")
             } catch {
-                AppLogger.shared.error("Failed to prune snapshot: \(error.localizedDescription)", category: "Snapshot")
+                AppLogger.shared.error("Failed to prune snapshot: \(ErrorText.describe(error))", category: "Snapshot")
             }
         }
     }
@@ -205,7 +205,7 @@ final class SnapshotManager {
             try await LedgerStore.shared.reopenDatabase()
         } catch {
             try? await LedgerStore.shared.reopenDatabase()
-            throw AppError.snapshotRestoreFailed(error.localizedDescription)
+            throw AppError.snapshotRestoreFailed(ErrorText.describe(error))
         }
 
         AppLogger.shared.info("Restored snapshot: \(snapshot.url.lastPathComponent)", category: "Snapshot")

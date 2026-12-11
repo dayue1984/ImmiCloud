@@ -78,7 +78,7 @@ struct AppConfig: Codable {
             try? FileManager.default.copyItem(at: configURL, to: backup)
             // Not AppLogger here: load() also runs off the main actor (LedgerStore, tests).
             NSLog("[ImmiCloud] config.json could not be decoded (%@). Salvaged what was readable; original kept as %@.",
-                  error.localizedDescription, backup.lastPathComponent)
+                  ErrorText.describe(error), backup.lastPathComponent)
             return lenientDecode(from: data)
         }
     }

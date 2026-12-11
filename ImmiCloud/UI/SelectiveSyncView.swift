@@ -147,7 +147,7 @@ struct SelectiveSyncView: View {
                 }
                 await appState.refreshSelectionCount()
             } catch {
-                AppLogger.shared.error("Failed to update selection: \(error.localizedDescription)", category: "UI")
+                AppLogger.shared.error("Failed to update selection: \(ErrorText.describe(error))", category: "UI")
             }
         }
     }
@@ -160,7 +160,7 @@ struct SelectiveSyncView: View {
                 selectedIds.formUnion(visibleIds)
                 await appState.refreshSelectionCount()
             } catch {
-                AppLogger.shared.error("Failed to select all: \(error.localizedDescription)", category: "UI")
+                AppLogger.shared.error("Failed to select all: \(ErrorText.describe(error))", category: "UI")
             }
         }
     }
@@ -172,7 +172,7 @@ struct SelectiveSyncView: View {
                 selectedIds.removeAll()
                 await appState.refreshSelectionCount()
             } catch {
-                AppLogger.shared.error("Failed to clear selection: \(error.localizedDescription)", category: "UI")
+                AppLogger.shared.error("Failed to clear selection: \(ErrorText.describe(error))", category: "UI")
             }
         }
     }
@@ -194,7 +194,7 @@ struct SelectiveSyncView: View {
         do {
             selectedIds = try await LedgerStore.shared.getSelectedAssetIds()
         } catch {
-            AppLogger.shared.error("Failed to load selected IDs: \(error.localizedDescription)", category: "UI")
+            AppLogger.shared.error("Failed to load selected IDs: \(ErrorText.describe(error))", category: "UI")
         }
     }
 

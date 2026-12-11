@@ -634,7 +634,7 @@ struct SettingsView: View {
                     try FileManager.default.copyItem(at: currentDBPath, to: newDBPath)
                     AppLogger.shared.info("Database copied to \(url.path)", category: "Config")
                 } catch {
-                    statusMessage = "Failed to copy database: \(error.localizedDescription)"
+                    statusMessage = "Failed to copy database: \(ErrorText.describe(error))"
                     return
                 }
             }
@@ -902,8 +902,8 @@ struct SettingsView: View {
                 connectionStatus = .success(info.version)
                 AppLogger.shared.info("Connection test passed: Immich \(info.version)", category: "Immich")
             } catch {
-                connectionStatus = .failed(error.localizedDescription)
-                AppLogger.shared.error("Connection test failed: \(error.localizedDescription)", category: "Immich")
+                connectionStatus = .failed(ErrorText.describe(error))
+                AppLogger.shared.error("Connection test failed: \(ErrorText.describe(error))", category: "Immich")
             }
         }
     }

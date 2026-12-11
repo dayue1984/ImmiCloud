@@ -98,9 +98,20 @@ final class UpdateService {
                 phase = .upToDate
             }
         } catch {
-            phase = .failed(error.localizedDescription)
-            AppLogger.shared.warning("Update check failed: \(error.localizedDescription)", category: "Update")
+            phase = .failed(Self.describe(error))
+            AppLogger.shared.warning("Update check failed: \(ErrorText.describe(error))", category: "Update")
         }
+    }
+
+
+    /// Same as `ErrorText.describe`, plus the one update error that carries a value (an HTTP code)
+    /// so the sentence can still be translated as a whole.
+    static func describe(_ error: Error) -> String {
+        guard let update = error as? UpdateError else { return ErrorText.describe(error) }
+        if case .http(let code) = update, code != 403 {
+            return String(format: T("The release server returned HTTP %@."), String(code))
+        }
+        return ErrorText.describe(error)
     }
 
     private struct GitHubRelease: Decodable {
@@ -156,8 +167,57 @@ final class UpdateService {
         )
     }
 
-    /// The tag in the final URL after `/releases/latest` redirects, e.g. `v1.0.7`.
+    /// Newest published tag, e.g. `v1.0.7`.
+    ///
+    /// The Atom feed comes first because `/releases/latest` is answered from a CDN cache that can
+    /// keep redirecting to a release deleted hours earlier — the app then reports "up to date"
+    /// against a version that no longer exists. The feed is tiny, uncached in practice, and also
+    /// gives us the order releases were published in.
     private func latestTag() async throws -> String? {
+        if let tag = try? await latestTagWithAsset() { return tag }
+        return try await latestTagViaRedirect()
+    }
+
+    /// Newest tag from the feed that still has a downloadable zip.
+    ///
+    /// The feed is not pruned when a release is deleted, so the newest entry can point at a version
+    /// that no longer exists anywhere. Only a tag whose asset actually answers gets used.
+    private func latestTagWithAsset() async throws -> String? {
+        for tag in try await tagsFromFeed() {
+            let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+            if await assetSize(tag: tag, version: version) != nil { return tag }
+        }
+        return nil
+    }
+
+    private func tagsFromFeed() async throws -> [String] {
+        var request = URLRequest(url: URL(string: "https://github.com/\(Self.repository)/releases.atom")!)
+        request.setValue("ImmiCloud/\(AppVersion.marketing) (macOS)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 20
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return [] }
+        let body = String(decoding: data, as: UTF8.self)
+        return Self.tagsFromFeed(body)
+    }
+
+    /// Every `releases/tag/<tag>` link in the feed, newest first, without repeats.
+    nonisolated static func tagsFromFeed(_ xml: String) -> [String] {
+        let marker = "/releases/tag/"
+        var tags: [String] = []
+        var rest = Substring(xml)
+        while let range = rest.range(of: marker) {
+            rest = rest[range.upperBound...]
+            let tag = rest.prefix { character in
+                character != "\"" && character != "<" && character != "/" && !character.isWhitespace
+            }
+            if !tag.isEmpty, !tags.contains(String(tag)) { tags.append(String(tag)) }
+        }
+        return tags
+    }
+
+    /// The tag in the final URL after `/releases/latest` redirects, e.g. `v1.0.7`.
+    private func latestTagViaRedirect() async throws -> String? {
         let url = URL(string: "https://github.com/\(Self.repository)/releases/latest")!
         var request = URLRequest(url: url)
         request.setValue("ImmiCloud/\(AppVersion.marketing) (macOS)", forHTTPHeaderField: "User-Agent")
@@ -272,8 +332,8 @@ final class UpdateService {
             AppLogger.shared.info("Installing update \(release.version) from \(release.assetURL.lastPathComponent)", category: "Update")
             try await Self.replaceAndRelaunch(stagedApp: staged)
         } catch {
-            phase = .failed(error.localizedDescription)
-            AppLogger.shared.error("Update failed: \(error.localizedDescription)", category: "Update")
+            phase = .failed(Self.describe(error))
+            AppLogger.shared.error("Update failed: \(ErrorText.describe(error))", category: "Update")
         }
     }
 

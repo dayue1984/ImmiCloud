@@ -52,7 +52,7 @@ enum SyncWorkerClient {
         do {
             try process.run()
         } catch {
-            return .failed("Could not launch sync worker: \(error.localizedDescription)")
+            return .failed("Could not launch sync worker: \(ErrorText.describe(error))")
         }
 
         running.append(process)

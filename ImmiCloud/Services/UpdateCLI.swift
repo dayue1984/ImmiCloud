@@ -32,7 +32,7 @@ enum UpdateCLI {
                 print("unexpected phase after install")
                 exit(2)
             } catch {
-                print("error: \(error.localizedDescription)")
+                print("error: \(ErrorText.describe(error))")
                 exit(1)
             }
         }

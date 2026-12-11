@@ -114,7 +114,7 @@ struct ConflictReviewView: View {
                 conflicts = try await LedgerStore.shared.getUnresolvedConflicts()
             }
         } catch {
-            AppLogger.shared.error("Failed to load conflicts: \(error.localizedDescription)", category: "UI")
+            AppLogger.shared.error("Failed to load conflicts: \(ErrorText.describe(error))", category: "UI")
         }
     }
 }

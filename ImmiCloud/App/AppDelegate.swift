@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             if let error {
-                AppLogger.shared.error("Notification permission error: \(error.localizedDescription)", category: "App")
+                AppLogger.shared.error("Notification permission error: \(ErrorText.describe(error))", category: "App")
             } else if granted {
                 AppLogger.shared.info("Notification permission granted", category: "App")
             }

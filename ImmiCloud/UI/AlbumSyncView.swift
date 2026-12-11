@@ -168,7 +168,7 @@ struct AlbumSyncView: View {
                 immichAlbums = try await engine.listImmichAlbums()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = ErrorText.describe(error)
         }
     }
 
@@ -188,7 +188,7 @@ struct AlbumSyncView: View {
             let mapping = try await engine.createAlbumMapping(for: album)
             albumMappings.append(mapping)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = ErrorText.describe(error)
         }
     }
 
@@ -209,7 +209,7 @@ struct AlbumSyncView: View {
                 albumMappings[idx] = updated
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = ErrorText.describe(error)
         }
     }
 }

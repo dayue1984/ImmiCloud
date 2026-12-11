@@ -210,7 +210,7 @@ final class AppState: SyncHost {
             try CredentialStore.shared.save(ServerCredentials(serverURL: serverURL, apiKey: key))
             AppLogger.shared.info("Credentials saved to encrypted local storage", category: "Credentials")
         } catch {
-            AppLogger.shared.error("Failed to save credentials: \(error.localizedDescription)", category: "Credentials")
+            AppLogger.shared.error("Failed to save credentials: \(ErrorText.describe(error))", category: "Credentials")
         }
     }
 
@@ -227,7 +227,7 @@ final class AppState: SyncHost {
             let stats = try await LedgerStore.shared.stats()
             self.ledgerStats = stats
         } catch {
-            AppLogger.shared.error("Failed to load ledger stats: \(error.localizedDescription)", category: "Ledger")
+            AppLogger.shared.error("Failed to load ledger stats: \(ErrorText.describe(error))", category: "Ledger")
         }
     }
 
@@ -237,7 +237,7 @@ final class AppState: SyncHost {
             await refreshLedgerStats()
             AppLogger.shared.warning("Ledger has been reset", category: "Ledger")
         } catch {
-            AppLogger.shared.error("Failed to reset ledger: \(error.localizedDescription)", category: "Ledger")
+            AppLogger.shared.error("Failed to reset ledger: \(ErrorText.describe(error))", category: "Ledger")
         }
     }
 
@@ -245,7 +245,7 @@ final class AppState: SyncHost {
         do {
             selectedAssetCount = try await LedgerStore.shared.getSelectionCount()
         } catch {
-            AppLogger.shared.error("Failed to load selection count: \(error.localizedDescription)", category: "Ledger")
+            AppLogger.shared.error("Failed to load selection count: \(ErrorText.describe(error))", category: "Ledger")
         }
     }
 
@@ -263,7 +263,7 @@ final class AppState: SyncHost {
             AppLogger.shared.info("Ledger exported to \(url.lastPathComponent)", category: "Ledger")
             return true
         } catch {
-            AppLogger.shared.error("Export failed: \(error.localizedDescription)", category: "Ledger")
+            AppLogger.shared.error("Export failed: \(ErrorText.describe(error))", category: "Ledger")
             return false
         }
     }
@@ -278,7 +278,7 @@ final class AppState: SyncHost {
             AppLogger.shared.info("Ledger imported from \(url.lastPathComponent)", category: "Ledger")
             return true
         } catch {
-            AppLogger.shared.error("Import failed: \(error.localizedDescription)", category: "Ledger")
+            AppLogger.shared.error("Import failed: \(ErrorText.describe(error))", category: "Ledger")
             return false
         }
     }
@@ -441,7 +441,7 @@ final class AppState: SyncHost {
             }
             AppLogger.shared.info("Marked asset as Never Upload: \(localAssetId)", category: "Preview")
         } catch {
-            AppLogger.shared.error("Failed to mark asset as ignored: \(error.localizedDescription)", category: "Preview")
+            AppLogger.shared.error("Failed to mark asset as ignored: \(ErrorText.describe(error))", category: "Preview")
         }
     }
 
@@ -569,7 +569,7 @@ final class AppState: SyncHost {
             }
         } catch {
             isSyncing = false
-            AppLogger.shared.error("Force re-upload failed: \(error.localizedDescription)", category: "Preview")
+            AppLogger.shared.error("Force re-upload failed: \(ErrorText.describe(error))", category: "Preview")
         }
     }
 

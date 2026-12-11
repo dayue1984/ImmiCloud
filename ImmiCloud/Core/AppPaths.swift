@@ -67,7 +67,7 @@ enum AppPaths {
                 try fm.copyItem(at: legacy, to: target)
             } catch {
                 // Leave the legacy folder untouched and let the app start with a fresh store.
-                NSLog("ImmiCloud: could not migrate data folder: \(error.localizedDescription)")
+                NSLog("ImmiCloud: could not migrate data folder: \(ErrorText.describe(error))")
             }
         }
     }

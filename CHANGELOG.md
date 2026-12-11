@@ -18,17 +18,21 @@ under "Unreleased" and is written into the next version in one pass.
 
 ---
 
-## 未发布 / Unreleased
+## 1.0.12 — 2026-12-11
 
 ### 中文
 
-- **英文界面里混着中文倒计时**：切到英文后，概览页「下次同步」仍显示 `5小时59分钟`。原因是 `Text(date, style: .relative)` 按系统区域格式化，不跟随应用内语言。现在根视图注入 `locale`，英文界面显示 `5 hr, 58 min`。
-- GitHub 主页补齐界面截图：中文区用中文界面，English 区用英文界面。
+- **英文界面里会冒出中文报错**：换到英文后，网络失败仍显示系统语言的中文，例如自动更新超时会写「请求超时。」。原因是错误信息取的是 `localizedDescription`，由**系统区域**决定，与应用内语言无关。现在统一走一层错误文案映射：断网、超时、找不到主机、连接失败、证书不受信任、磁盘不足、权限不足等，按界面语言显示；更新器的 10 类错误（含 HTTP 状态码）也一并补了中文。
+- **概览页「下次同步」倒计时**：英文界面原显示 `5小时59分钟`，现在按语言显示 `5 hr, 58 min`（`Text(date, style: .relative)` 同样跟随系统区域，已由根视图注入 `locale` 修正）。
+- GitHub 主页补界面截图：中文区中文界面，English 区英文界面。
+- **更新检查更可靠**：原来读 `/releases/latest` 的跳转结果，那一步会被 CDN 缓存很久——删掉的版本还能被指回来，已是最新的判断随之错乱。现在改读仓库的 Atom 源，按发布时间从新到旧挑**第一个确实还有 zip 资产**的版本，全都没有才退回跳转与 API。
 
 ### English
 
-- **Chinese leaked into the English UI**: with English selected, the dashboard countdown still read `5小时59分钟`, because `Text(date, style: .relative)` formats with the system locale rather than the in-app language. Root views now inject a `locale`, so English shows `5 hr, 58 min`.
-- README now shows the Chinese UI in the Chinese section and the English UI in the English section.
+- **Chinese error text leaked into the English interface**: network failures kept showing the system locale, e.g. a timed-out update check read `请求超时。` The app used `localizedDescription`, which is formatted by the system locale rather than the in-app language. All user-facing errors now go through one translator — offline, timeout, host not found, connection failure, untrusted certificate, disk full, permission denied — including the update installer's ten error cases and HTTP status codes.
+- **Dashboard countdown**: English now reads `5 hr, 58 min` instead of `5小时59分钟` (same root cause, fixed by injecting the language's `locale` into the root view).
+- Screenshots: Chinese UI in the Chinese section, English UI in the English one.
+- **More reliable update checks**: the check used to read the `/releases/latest` redirect, which a CDN caches for a long time — a deleted release could still be resolved, and the "already up to date" verdict went with it. It now reads the repository's Atom feed and picks the newest entry that still has an actual zip asset, falling back to the redirect and then the API only if none do.
 
 ---
 

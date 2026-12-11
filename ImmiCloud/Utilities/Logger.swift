@@ -179,7 +179,7 @@ final class AppLogger {
             try text.write(to: url, atomically: true, encoding: .utf8)
             info("Logs exported to \(url.lastPathComponent)", category: "Logger")
         } catch {
-            self.error("Failed to export logs: \(error.localizedDescription)", category: "Logger")
+            self.error("Failed to export logs: \(ErrorText.describe(error))", category: "Logger")
         }
     }
 

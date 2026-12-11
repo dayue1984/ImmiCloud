@@ -122,7 +122,7 @@ final class SyncEngine {
         do {
             currentSession = try await LedgerStore.shared.createSyncSession(isDryRun: isDryRun)
         } catch {
-            AppLogger.shared.warning("Failed to create sync session: \(error.localizedDescription)", category: "Sync")
+            AppLogger.shared.warning("Failed to create sync session: \(ErrorText.describe(error))", category: "Sync")
         }
 
         AppLogger.shared.info("Sync started\(isDryRun ? " [DRY RUN]" : "")", category: "Sync")
@@ -175,7 +175,7 @@ final class SyncEngine {
                 selectedAssetIds = try await LedgerStore.shared.getSelectedAssetIds()
                 AppLogger.shared.info("Selective sync: \(selectedAssetIds.count) assets selected", category: "Sync")
             } catch {
-                AppLogger.shared.warning("Failed to load selected assets: \(error.localizedDescription)", category: "Sync")
+                AppLogger.shared.warning("Failed to load selected assets: \(ErrorText.describe(error))", category: "Sync")
             }
         }
 
@@ -188,7 +188,7 @@ final class SyncEngine {
         } catch {
             // SAFETY: without ledger state we cannot tell what is already uploaded.
             // Abort rather than risk re-uploading the entire library.
-            AppLogger.shared.error("Failed to read ledger state, aborting sync: \(error.localizedDescription)", category: "Sync")
+            AppLogger.shared.error("Failed to read ledger state, aborting sync: \(ErrorText.describe(error))", category: "Sync")
             finishSync(phase: .failed)
             return
         }
@@ -374,12 +374,12 @@ final class SyncEngine {
         // All retries exhausted — record final failure
         if let error = lastError {
             AppLogger.shared.error(
-                "Failed after \(maxRetries) retries: '\(filename)' — \(error.localizedDescription)",
+                "Failed after \(maxRetries) retries: '\(filename)' — \(ErrorText.describe(error))",
                 category: "Sync"
             )
             await recordFailure(
                 localId: phAsset.localIdentifier, fingerprint: nil, date: phAsset.creationDate,
-                mediaType: mediaType, error: error.localizedDescription, isDryRun: isDryRun
+                mediaType: mediaType, error: ErrorText.describe(error), isDryRun: isDryRun
             )
         }
         return false
@@ -515,7 +515,7 @@ final class SyncEngine {
                 )
             } catch {
                 AppLogger.shared.error(
-                    "Uploaded \(filename) (\(response.id)) but the ledger write failed: \(error.localizedDescription). The asset is on the server; it will be re-checked on the next sync instead of being uploaded again.",
+                    "Uploaded \(filename) (\(response.id)) but the ledger write failed: \(ErrorText.describe(error)). The asset is on the server; it will be re-checked on the next sync instead of being uploaded again.",
                     category: "Sync"
                 )
                 host.syncProgress.uploadedAssets += 1
@@ -597,7 +597,7 @@ final class SyncEngine {
                 error: error
             )
         } catch {
-            AppLogger.shared.error("Failed to record failure in ledger: \(error.localizedDescription)", category: "Sync")
+            AppLogger.shared.error("Failed to record failure in ledger: \(ErrorText.describe(error))", category: "Sync")
         }
     }
 
@@ -635,7 +635,7 @@ final class SyncEngine {
                 do {
                     try await LedgerStore.shared.updateSyncSession(session)
                 } catch {
-                    AppLogger.shared.warning("Failed to update sync session: \(error.localizedDescription)", category: "Sync")
+                    AppLogger.shared.warning("Failed to update sync session: \(ErrorText.describe(error))", category: "Sync")
                 }
             }
             pendingTail = update

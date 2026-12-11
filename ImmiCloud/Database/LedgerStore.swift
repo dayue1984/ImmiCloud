@@ -1001,7 +1001,7 @@ actor LedgerStore {
                 try LedgerRecord.fetchCount(db)
             }
         } catch {
-            throw AppError.migrationImportFailed("Invalid database: \(error.localizedDescription)")
+            throw AppError.migrationImportFailed("Invalid database: \(ErrorText.describe(error))")
         }
 
         // Resolve the destination *before* the config file is replaced: reopening via
@@ -1030,7 +1030,7 @@ actor LedgerStore {
             }
         } catch {
             reopenAfterFailure()
-            throw AppError.migrationImportFailed("Could not restore the database: \(error.localizedDescription)")
+            throw AppError.migrationImportFailed("Could not restore the database: \(ErrorText.describe(error))")
         }
 
         // Replace config if present
@@ -1046,7 +1046,7 @@ actor LedgerStore {
             try openDatabase(path: targetURL.path)
         } catch {
             reopenAfterFailure()
-            throw AppError.migrationImportFailed("Restored, but the database could not be reopened: \(error.localizedDescription)")
+            throw AppError.migrationImportFailed("Restored, but the database could not be reopened: \(ErrorText.describe(error))")
         }
     }
 }

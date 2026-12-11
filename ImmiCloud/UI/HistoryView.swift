@@ -155,7 +155,7 @@ struct LedgerRecordsView: View {
             hasMore = page.count == pageSize
             totalCount = try await LedgerStore.shared.countRecords(status: filterStatus)
         } catch {
-            AppLogger.shared.error("Failed to load history: \(error.localizedDescription)", category: "History")
+            AppLogger.shared.error("Failed to load history: \(ErrorText.describe(error))", category: "History")
             records = []
             hasMore = false
             totalCount = 0
@@ -171,7 +171,7 @@ struct LedgerRecordsView: View {
             records.append(contentsOf: next)
             hasMore = next.count == pageSize
         } catch {
-            AppLogger.shared.error("Failed to load more history: \(error.localizedDescription)", category: "History")
+            AppLogger.shared.error("Failed to load more history: \(ErrorText.describe(error))", category: "History")
             hasMore = false
         }
     }

@@ -91,7 +91,7 @@ struct ServerStepView: View {
                 let info = try await client.testConnection()
                 connectionStatus = .success(info.version)
             } catch {
-                connectionStatus = .failed(error.localizedDescription)
+                connectionStatus = .failed(ErrorText.describe(error))
             }
         }
     }

@@ -170,7 +170,7 @@ struct SyncHistoryView: View {
             sessions = try await LedgerStore.shared.getSyncSessions(limit: 50)
             summary = try await LedgerStore.shared.getSyncSessionSummary()
         } catch {
-            AppLogger.shared.error("Failed to load sync history: \(error.localizedDescription)", category: "UI")
+            AppLogger.shared.error("Failed to load sync history: \(ErrorText.describe(error))", category: "UI")
         }
     }
 }

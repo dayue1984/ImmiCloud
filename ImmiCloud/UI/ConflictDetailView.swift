@@ -244,7 +244,7 @@ struct ConflictDetailView: View {
             await onResolved()
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = ErrorText.describe(error)
         }
     }
 

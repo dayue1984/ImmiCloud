@@ -35,7 +35,7 @@ final class PhotosWaker {
         do {
             app = try await NSWorkspace.shared.openApplication(at: photosURL, configuration: config)
         } catch {
-            AppLogger.shared.warning("Could not open Photos.app: \(error.localizedDescription)", category: "PhotosWaker")
+            AppLogger.shared.warning("Could not open Photos.app: \(ErrorText.describe(error))", category: "PhotosWaker")
             return
         }
 

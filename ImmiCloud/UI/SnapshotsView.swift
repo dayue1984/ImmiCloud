@@ -130,7 +130,7 @@ struct SnapshotsView: View {
                 errorMessage = nil
                 showRestartAlert = true
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = ErrorText.describe(error)
             }
             snapshotToRestore = nil
         }
