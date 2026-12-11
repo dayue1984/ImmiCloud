@@ -285,7 +285,11 @@ final class AppState {
     /// a refusal — which would silently break every later sync.
     private var isAskingForPhotos = false
     func promptForPhotosIfNeeded() {
-        guard photosAuthorization == .notDetermined, NSApp.isActive, !isAskingForPhotos else { return }
+        // NSApp is an implicitly unwrapped optional: it is nil until NSApplication
+        // exists. AppState is built by SwiftUI (and by the XCTest host) before that,
+        // so touching it unguarded traps on launch — and the trap lands before the
+        // test bundle can connect, killing the whole run.
+        guard photosAuthorization == .notDetermined, NSApp?.isActive == true, !isAskingForPhotos else { return }
         isAskingForPhotos = true
         Task { [weak self] in
             let status = await PhotoLibraryService.shared.requestAccess()

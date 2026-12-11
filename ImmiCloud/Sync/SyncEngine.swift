@@ -42,7 +42,9 @@ final class SyncEngine {
         var status = PhotoLibraryService.shared.currentAuthorizationStatus()
 
         if status == .notDetermined {
-            guard NSApp.isActive else {
+            // NSApp is nil until NSApplication exists; treat "no app object yet" as
+            // "cannot show a prompt right now" instead of trapping.
+            guard NSApp?.isActive == true else {
                 AppLogger.shared.warning(
                     "Sync skipped: Photos access has not been granted yet and the app is not frontmost",
                     category: "Photos")
