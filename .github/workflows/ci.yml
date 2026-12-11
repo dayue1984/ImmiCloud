@@ -1,15 +1,18 @@
 name: CI
 
+# Tags are deliberately not listed: a release tag points at the same commit that
+# was just pushed to main, so triggering on both refs tested every commit twice —
+# and with `cancel-in-progress` on, pushing the next version a few minutes later
+# cancelled the main run, so the first of the pair never finished.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-test:
