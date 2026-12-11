@@ -1,0 +1,472 @@
+import SwiftUI
+import Photos
+
+@Observable
+@MainActor
+final class AppState {
+    // MARK: - Navigation
+    var selectedTab: SidebarTab? = .dashboard
+
+    // MARK: - Config (persisted)
+    var config: AppConfig {
+        didSet { config.save() }
+    }
+
+    // MARK: - Server credentials (in-memory, loaded from encrypted local storage)
+    var serverURL: String {
+        didSet {
+            config.serverURL = serverURL
+        }
+    }
+    var apiKey: String = ""
+    var hasValidCredentials: Bool {
+        !serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - Sync Status
+    var isSyncing = false
+    var syncProgress = SyncProgress()
+    /// Bumped by every sync run; loops compare it to stop when they are superseded.
+    var syncRunID = UUID()
+
+    // MARK: - Ledger Stats
+    var ledgerStats = LedgerStats()
+
+    // MARK: - Photos Library
+    var photosAuthorization: PHAuthorizationStatus = .notDetermined
+    /// Set when a sync was stopped because Photos access is missing, so the UI can
+    /// offer the fix instead of a generic "check the logs".
+    var photosAccessBlocked = false
+    var scannedAssets: [AssetSummary] = []
+    var isScanning = false
+    var totalInLibrary: Int = 0
+    var filteredOutCount: Int = 0
+    var availableAlbums: [AlbumInfo] = []
+
+    // MARK: - Selective Sync
+    var selectedAssetCount: Int = 0
+    var unresolvedConflictCount: Int = 0
+
+    // MARK: - Scheduler, Menu Bar, Updater & Snapshots
+    var syncScheduler: SyncScheduler?
+    var menuBarController: MenuBarController?
+    var snapshotManagerStarted = false
+
+    // MARK: - Logs
+    var logEvents: [LogEvent] = []
+
+    /// Set once the legacy Keychain migration has been attempted; keeps the app away
+    /// from the Keychain entirely from then on.
+    static let keychainMigrationKey = "immicloud.keychainMigrationAttempted"
+
+    // MARK: - Initialization
+
+    init() {
+        // Before anything else: if another copy already owns the ledger, this launch must
+        // not touch it (see InstanceGuard). Exiting here is safe — nothing has been opened.
+        if InstanceGuard.standsAsideForRunningCopy() {
+            exit(0)
+        }
+
+        let loaded = AppConfig.load()
+        self.config = loaded
+        self.serverURL = loaded.serverURL
+
+        // Wire logger to feed logEvents. Capped: this array lives for the whole session and
+        // used to grow without bound while LogsView re-filtered all of it on every frame.
+        AppLogger.shared.onNewEvent = { [weak self] event in
+            guard let self else { return }
+            self.logEvents.append(event)
+            if self.logEvents.count > 5_000 {
+                self.logEvents.removeFirst(500)
+            }
+        }
+
+        // Credentials live in an encrypted local file — no Keychain, no prompts.
+        if let stored = CredentialStore.shared.load() {
+            if !stored.apiKey.isEmpty { self.apiKey = stored.apiKey }
+            if !stored.serverURL.isEmpty { self.serverURL = stored.serverURL }
+            AppLogger.shared.info("Credentials loaded from encrypted local storage", category: "Credentials")
+        } else if !UserDefaults.standard.bool(forKey: Self.keychainMigrationKey) {
+            // One-time migration from the legacy Keychain item (best effort; if the
+            // user dismisses the prompt the key can simply be re-entered in Settings).
+            // Guarded by a persistent flag so the Keychain is never touched again —
+            // otherwise macOS would keep prompting for a password on every launch.
+            UserDefaults.standard.set(true, forKey: Self.keychainMigrationKey)
+            Task { [weak self] in
+                guard let self else { return }
+                guard let legacy = try? await KeychainService.shared.loadAPIKey(),
+                      !legacy.isEmpty else { return }
+                self.apiKey = legacy
+                try? CredentialStore.shared.save(ServerCredentials(serverURL: self.serverURL, apiKey: legacy))
+                AppLogger.shared.info("Migrated API key from Keychain to encrypted local storage", category: "Credentials")
+            }
+        }
+
+        // Check current Photos authorization
+        self.photosAuthorization = PhotoLibraryService.shared.currentAuthorizationStatus()
+
+        // A fresh install — or any build with a new bundle identifier, which macOS
+        // treats as a different app — starts with no Photos grant at all. Ask once at
+        // launch so the first automatic sync has a library to read, instead of
+        // failing an hour later with "Sync failed". Guarded by isActive because a
+        // prompt that cannot be shown (locked screen, launch at login) is recorded
+        // as a refusal.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.promptForPhotosIfNeeded() }
+        }
+        promptForPhotosIfNeeded()
+
+        // Load ledger stats
+        Task { [weak self] in
+            _ = try? await LedgerStore.shared.closeOrphanedSyncSessions()
+            await self?.refreshLedgerStats()
+            await self?.refreshSelectionCount()
+            await self?.refreshConflictCount()
+        }
+
+        AppLogger.shared.info("App initialized. Dry Run: \(loaded.isDryRun)", category: "App")
+        if let startDate = loaded.startDate {
+            AppLogger.shared.info("Start Date filter: \(Self.dateFormatter.string(from: startDate))", category: "App")
+        }
+
+        // Start SnapshotManager if enabled
+        if loaded.snapshotsEnabled {
+            SnapshotManager.shared.start()
+            snapshotManagerStarted = true
+        }
+    }
+
+    // MARK: - Snapshots
+
+    func setSnapshotsEnabled(_ enabled: Bool) {
+        config.snapshotsEnabled = enabled
+        if enabled && !snapshotManagerStarted {
+            SnapshotManager.shared.start()
+            snapshotManagerStarted = true
+        } else if !enabled && snapshotManagerStarted {
+            SnapshotManager.shared.stop()
+            snapshotManagerStarted = false
+        }
+    }
+
+    // MARK: - Credential Management
+
+    func saveAPIKey(_ key: String) async {
+        self.apiKey = key
+        do {
+            try CredentialStore.shared.save(ServerCredentials(serverURL: serverURL, apiKey: key))
+            AppLogger.shared.info("Credentials saved to encrypted local storage", category: "Credentials")
+        } catch {
+            AppLogger.shared.error("Failed to save credentials: \(error.localizedDescription)", category: "Credentials")
+        }
+    }
+
+    func deleteAPIKey() async {
+        self.apiKey = ""
+        CredentialStore.shared.delete()
+        AppLogger.shared.info("Credentials removed from encrypted local storage", category: "Credentials")
+    }
+
+    // MARK: - Ledger
+
+    func refreshLedgerStats() async {
+        do {
+            let stats = try await LedgerStore.shared.stats()
+            self.ledgerStats = stats
+        } catch {
+            AppLogger.shared.error("Failed to load ledger stats: \(error.localizedDescription)", category: "Ledger")
+        }
+    }
+
+    func resetLedger() async {
+        do {
+            try await LedgerStore.shared.resetLedger()
+            await refreshLedgerStats()
+            AppLogger.shared.warning("Ledger has been reset", category: "Ledger")
+        } catch {
+            AppLogger.shared.error("Failed to reset ledger: \(error.localizedDescription)", category: "Ledger")
+        }
+    }
+
+    func refreshSelectionCount() async {
+        do {
+            selectedAssetCount = try await LedgerStore.shared.getSelectionCount()
+        } catch {
+            AppLogger.shared.error("Failed to load selection count: \(error.localizedDescription)", category: "Ledger")
+        }
+    }
+
+    func refreshConflictCount() async {
+        do {
+            unresolvedConflictCount = try await LedgerStore.shared.getUnresolvedConflictCount()
+        } catch {
+            // Silently ignore - conflicts feature may not be used yet
+        }
+    }
+
+    func exportLedger(to url: URL) async -> Bool {
+        do {
+            try await LedgerStore.shared.exportDatabase(to: url)
+            AppLogger.shared.info("Ledger exported to \(url.lastPathComponent)", category: "Ledger")
+            return true
+        } catch {
+            AppLogger.shared.error("Export failed: \(error.localizedDescription)", category: "Ledger")
+            return false
+        }
+    }
+
+    func importLedger(from url: URL) async -> Bool {
+        do {
+            try await LedgerStore.shared.importDatabase(from: url)
+            // Reload config after import (config.json may have been replaced)
+            self.config = AppConfig.load()
+            self.serverURL = config.serverURL
+            await refreshLedgerStats()
+            AppLogger.shared.info("Ledger imported from \(url.lastPathComponent)", category: "Ledger")
+            return true
+        } catch {
+            AppLogger.shared.error("Import failed: \(error.localizedDescription)", category: "Ledger")
+            return false
+        }
+    }
+
+    // MARK: - Data Folder
+
+    static var dataDirectoryURL: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return AppPaths.dataDirectory
+    }
+
+    func showDataFolderInFinder() {
+        let url = Self.dataDirectoryURL
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Photos Library
+
+    func requestPhotosAccess() async {
+        let status = await PhotoLibraryService.shared.requestAccess()
+        self.photosAuthorization = status
+        switch status {
+        case .authorized:
+            AppLogger.shared.info("Photos library access granted", category: "Photos")
+        case .limited:
+            AppLogger.shared.warning("Photos library access limited", category: "Photos")
+        case .denied:
+            AppLogger.shared.error("Photos library access denied", category: "Photos")
+        case .restricted:
+            AppLogger.shared.error("Photos library access restricted", category: "Photos")
+        default:
+            AppLogger.shared.warning("Photos library authorization: \(status.rawValue)", category: "Photos")
+        }
+    }
+
+    /// Sends the user to the Photos privacy pane so they can grant full library
+    /// access. macOS offers no in-app picker for expanding a limited selection,
+    /// so sync otherwise silently covers only the subset picked at first launch.
+    func managePhotoAccess() {
+        if PhotoLibraryService.shared.openPhotosPrivacySettings() {
+            AppLogger.shared.info("Opened Photos privacy settings", category: "Photos")
+        } else {
+            AppLogger.shared.warning("Could not open Photos privacy settings", category: "Photos")
+        }
+    }
+
+    /// Ask for Photos access the first time the app is actually in front of the
+    /// user. The sync preflight cannot do this from a background launch: macOS only
+    /// shows the prompt for an active app, and an unanswered request is recorded as
+    /// a refusal — which would silently break every later sync.
+    private var isAskingForPhotos = false
+    func promptForPhotosIfNeeded() {
+        guard photosAuthorization == .notDetermined, NSApp.isActive, !isAskingForPhotos else { return }
+        isAskingForPhotos = true
+        Task { [weak self] in
+            let status = await PhotoLibraryService.shared.requestAccess()
+            guard let self else { return }
+            self.isAskingForPhotos = false
+            self.photosAuthorization = status
+            AppLogger.shared.info("Photos access prompt answered: \(status.rawValue)", category: "Photos")
+        }
+    }
+
+    func scanPhotosLibrary() async {
+        guard !isScanning else { return }
+        isScanning = true
+        scannedAssets = []
+
+        AppLogger.shared.info("Scanning Photos library...", category: "Photos")
+
+        // Ensure authorization
+        if photosAuthorization != .authorized && photosAuthorization != .limited {
+            await requestPhotosAccess()
+        }
+
+        guard photosAuthorization == .authorized || photosAuthorization == .limited else {
+            AppLogger.shared.error("Cannot scan: Photos access not authorized", category: "Photos")
+            isScanning = false
+            return
+        }
+
+        let result = await PhotoLibraryService.shared.fetchAssets(after: config.startDate, filterConfig: config.filterConfig)
+        totalInLibrary = result.totalInLibrary
+        filteredOutCount = result.filteredOut
+
+        AppLogger.shared.info(
+            "Found \(result.assets.count) assets (\(result.filteredOut) filtered by Start Date, \(result.totalInLibrary) total)",
+            category: "Photos"
+        )
+
+        // Build AssetSummary list with resource info
+        var summaries: [AssetSummary] = []
+        summaries.reserveCapacity(result.assets.count)
+
+        for phAsset in result.assets {
+            let resourceInfo = await PhotoLibraryService.shared.resourceInfo(for: phAsset)
+
+            let mediaType: MediaType
+            switch phAsset.mediaType {
+            case .image: mediaType = .photo
+            case .video: mediaType = .video
+            default: mediaType = .unknown
+            }
+
+            let summary = AssetSummary(
+                id: phAsset.localIdentifier,
+                localAssetId: phAsset.localIdentifier,
+                filename: resourceInfo?.filename ?? "Unknown",
+                creationDate: phAsset.creationDate,
+                mediaType: mediaType,
+                fileSize: resourceInfo?.fileSize,
+                pixelWidth: phAsset.pixelWidth,
+                pixelHeight: phAsset.pixelHeight,
+                duration: phAsset.duration > 0 ? phAsset.duration : nil,
+                status: .new
+            )
+            summaries.append(summary)
+        }
+
+        // Batch-fetch ledger records to populate real status, fingerprint, and immichAssetId
+        let allIds = summaries.map { $0.localAssetId }
+        let ledgerRecords = (try? await LedgerStore.shared.recordsForAssets(localAssetIds: allIds)) ?? [:]
+        for i in summaries.indices {
+            let id = summaries[i].localAssetId
+            if let record = ledgerRecords[id] {
+                summaries[i].status = AssetStatus(rawValue: record.status) ?? .new
+                summaries[i].fingerprint = record.fingerprint
+                summaries[i].immichAssetId = record.immichAssetId
+            }
+        }
+
+        scannedAssets = summaries
+        isScanning = false
+
+        AppLogger.shared.info("Scan complete: \(summaries.count) assets ready", category: "Photos")
+    }
+
+    func markNeverUpload(localAssetId: String) async {
+        do {
+            try await LedgerStore.shared.markAsIgnored(localAssetId: localAssetId)
+            if let idx = scannedAssets.firstIndex(where: { $0.localAssetId == localAssetId }) {
+                scannedAssets[idx].status = .ignored
+                scannedAssets[idx].immichAssetId = nil
+            }
+            AppLogger.shared.info("Marked asset as Never Upload: \(localAssetId)", category: "Preview")
+        } catch {
+            AppLogger.shared.error("Failed to mark asset as ignored: \(error.localizedDescription)", category: "Preview")
+        }
+    }
+
+    func forceReUpload(localAssetId: String) async {
+        guard !isSyncing else {
+            AppLogger.shared.warning("Cannot force re-upload while sync is in progress", category: "Preview")
+            return
+        }
+        guard hasValidCredentials else {
+            AppLogger.shared.error("Cannot force re-upload: server credentials not configured", category: "Preview")
+            return
+        }
+        do {
+            try await LedgerStore.shared.resetForReUpload(localAssetId: localAssetId)
+            AppLogger.shared.info("Reset ledger record for re-upload: \(localAssetId)", category: "Preview")
+
+            // isSyncing must be true so processAssetWithRetry's guard passes
+            isSyncing = true
+            let syncEngine = SyncEngine(appState: self)
+            await syncEngine.forceUploadSingleAsset(localAssetId: localAssetId)
+            isSyncing = false
+
+            // Refresh status from ledger
+            if let record = try? await LedgerStore.shared.record(forLocalAssetId: localAssetId),
+               let idx = scannedAssets.firstIndex(where: { $0.localAssetId == localAssetId }) {
+                scannedAssets[idx].status = AssetStatus(rawValue: record.status) ?? .new
+                scannedAssets[idx].immichAssetId = record.immichAssetId
+            }
+        } catch {
+            isSyncing = false
+            AppLogger.shared.error("Force re-upload failed: \(error.localizedDescription)", category: "Preview")
+        }
+    }
+
+    func loadThumbnail(for assetId: String) async {
+        guard let index = scannedAssets.firstIndex(where: { $0.id == assetId }),
+              scannedAssets[index].thumbnail == nil else { return }
+
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetId], options: nil)
+        guard let phAsset = fetchResult.firstObject else { return }
+
+        let thumbnailSize = CGSize(width: 120, height: 120)
+        if let image = await PhotoLibraryService.shared.requestThumbnail(for: phAsset, size: thumbnailSize) {
+            if let idx = scannedAssets.firstIndex(where: { $0.id == assetId }) {
+                scannedAssets[idx].thumbnail = image
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .none
+        return f
+    }()
+}
+
+// MARK: - SidebarTab
+
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case dashboard = "Dashboard"
+    case sync = "Sync"
+    case selectiveSync = "Selective"
+    case albums = "Albums"
+    case history = "History"
+    case serverDiff = "Server Diff"
+    case conflicts = "Conflicts"
+    case preview = "Preview"
+    case logs = "Logs"
+    case settings = "Settings"
+
+    var id: Self { self }
+
+    var icon: String {
+        switch self {
+        case .dashboard: return "square.grid.2x2"
+        case .sync: return "arrow.triangle.2.circlepath"
+        case .selectiveSync: return "checkmark.square.fill"
+        case .albums: return "rectangle.stack"
+        case .history: return "clock"
+        case .serverDiff: return "arrow.left.arrow.right"
+        case .conflicts: return "exclamationmark.triangle"
+        case .preview: return "photo.on.rectangle"
+        case .logs: return "doc.text"
+        case .settings: return "gear"
+        }
+    }
+}

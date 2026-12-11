@@ -1,0 +1,54 @@
+import Foundation
+
+/// Single source of truth for where ImmiCloud keeps its files.
+///
+/// Earlier builds (and the upstream project) used `Application Support/ImmiCloud`.
+/// The first launch of 1.0.0 moves that folder to `Application Support/ImmiCloud`, so the
+/// ledger, config, snapshots and encrypted credentials carry over without user action.
+enum AppPaths {
+    /// Folder inside Application Support used by this build.
+    static let folderName = "ImmiCloud"
+    /// Folder used by upstream builds up to 2.7.2. MUST keep the upstream name —
+    /// otherwise an upgrade from Immich-iCloud starts with an empty ledger and
+    /// re-uploads the whole library.
+    static let legacyFolderName = "Immich-iCloud"
+
+    static var applicationSupport: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+
+    /// `~/Library/Application Support/ImmiCloud` — migrated from the legacy folder on first use.
+    static let dataDirectory: URL = {
+        let target = applicationSupport.appendingPathComponent(folderName, isDirectory: true)
+        let legacy = applicationSupport.appendingPathComponent(legacyFolderName, isDirectory: true)
+        migrateIfNeeded(from: legacy, to: target)
+        return target
+    }()
+
+    /// Path of a file inside the data directory, creating the directory if required.
+    static func file(_ name: String) -> URL {
+        let dir = dataDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(name)
+    }
+
+    private static func migrateIfNeeded(from legacy: URL, to target: URL) {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: target.path),
+              fm.fileExists(atPath: legacy.path) else { return }
+
+        do {
+            try fm.createDirectory(at: applicationSupport, withIntermediateDirectories: true)
+            // A same-volume move keeps permissions and is instant; fall back to a copy if the
+            // legacy folder lives on another volume or is locked.
+            try fm.moveItem(at: legacy, to: target)
+        } catch {
+            do {
+                try fm.copyItem(at: legacy, to: target)
+            } catch {
+                // Leave the legacy folder untouched and let the app start with a fresh store.
+                NSLog("ImmiCloud: could not migrate data folder: \(error.localizedDescription)")
+            }
+        }
+    }
+}

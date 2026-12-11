@@ -1,0 +1,74 @@
+name: ImmiCloud
+options:
+  bundleIdPrefix: com.immicloud
+  deploymentTarget:
+    macOS: "26.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    MARKETING_VERSION: "1.0.1-20261211-1336"
+    CURRENT_PROJECT_VERSION: "2"
+
+packages:
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    from: "7.0.0"
+
+schemes:
+  ImmiCloud:
+    build:
+      targets:
+        ImmiCloud: all
+        ImmiCloudTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ImmiCloudTests
+    archive:
+      config: Release
+
+targets:
+  ImmiCloud:
+    type: application
+    platform: macOS
+    sources:
+      - ImmiCloud
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.immicloud.app
+        PRODUCT_NAME: ImmiCloud
+        PRODUCT_MODULE_NAME: ImmiCloud
+        INFOPLIST_FILE: ImmiCloud/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ImmiCloud/ImmiCloud.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
+    dependencies:
+      - package: GRDB
+    entitlements:
+      path: ImmiCloud/ImmiCloud.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+        com.apple.security.photos.library: true
+        com.apple.security.network.client: true
+
+  ImmiCloudTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - ImmiCloudTests
+    dependencies:
+      - target: ImmiCloud
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.immicloud.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ImmiCloud.app/Contents/MacOS/ImmiCloud"
+        BUNDLE_LOADER: "$(TEST_HOST)"

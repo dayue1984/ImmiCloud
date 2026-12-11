@@ -1,0 +1,4 @@
+/* ImmiCloud — Simplified Chinese localization placeholder.
+   The app translates its own strings at runtime; this file exists so macOS
+   also localizes standard menus (File, Edit, View …) into Chinese. */
+"ImmiCloud" = "ImmiCloud";
