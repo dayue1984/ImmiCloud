@@ -15,10 +15,6 @@
   <a href="https://github.com/dayue1984/ImmiCloud/actions/workflows/ci.yml"><img src="https://github.com/dayue1984/ImmiCloud/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
-<p align="center">
-  <img src="docs/screenshot-overview.png" alt="ImmiCloud 概览界面 / Overview screen" width="880">
-</p>
-
 ---
 
 <a id="中文"></a>
@@ -30,6 +26,10 @@
 ImmiCloud 是一个 macOS 原生应用（SwiftUI + GRDB），把本机「照片」App 里的原始资源上传到 Immich，并用一份**本地账本**保证每个资源只上传一次。它做的事不复杂，但很挑剔：不重复、不丢、可核查、可回滚。
 
 适合这样的场景：照片都在 iCloud 照片库里，Immich 跑在自己的 NAS 上，你希望一次性把多年照片搬过去，以后每天自动补新照片——而不是每跑一次就多出一份副本。
+
+<p align="center">
+  <img src="docs/screenshot-overview.png" alt="ImmiCloud 概览界面" width="880">
+</p>
 
 ## 主要功能
 
@@ -152,6 +152,10 @@ project.yml           # XcodeGen 工程定义（.xcodeproj 由它生成，不入
 ImmiCloud is a native macOS app (SwiftUI + GRDB) that uploads assets from the Photos library to a self-hosted Immich server and keeps a **local ledger** so every asset is uploaded exactly once. Nothing clever, just strict: no duplicates, nothing lost, everything auditable and reversible.
 
 It is built for the common case: years of photos live in iCloud Photos, Immich runs on your own NAS, and you want one honest migration followed by quiet daily top-ups — not a fresh copy of everything on every run.
+
+<p align="center">
+  <img src="docs/screenshot-overview-en.png" alt="ImmiCloud dashboard" width="880">
+</p>
 
 ## Features
 

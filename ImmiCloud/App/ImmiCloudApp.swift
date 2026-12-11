@@ -67,6 +67,7 @@ struct LocalizedRootView: View {
     var body: some View {
         RootView()
             .id(language)
+            .environment(\.locale, language.locale)
             .onReceive(NotificationCenter.default.publisher(for: .languageDidChange)) { _ in
                 language = LanguageManager.shared.language
             }

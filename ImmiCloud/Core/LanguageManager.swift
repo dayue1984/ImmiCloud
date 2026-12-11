@@ -50,6 +50,18 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .english: return "English"
         }
     }
+
+    /// Locale for date and number formatting.
+    ///
+    /// The interface language is chosen in-app, but `Text(date, style: .relative)` formats with
+    /// the *system* locale, so an English interface showed "Next sync in 5小时59分钟". Root views
+    /// inject this into the environment so all relative dates follow the switch.
+    var locale: Locale {
+        switch self {
+        case .chinese: return Locale(identifier: "zh_Hans_CN")
+        case .english: return Locale(identifier: "en_US")
+        }
+    }
 }
 
 extension Notification.Name {

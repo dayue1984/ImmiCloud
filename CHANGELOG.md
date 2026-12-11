@@ -2,6 +2,34 @@
 
 All notable changes to this project. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions are stamped at build time as `<base>-<build-date>-<hhmm>`.
 
+## 发布纪律 / Release discipline
+
+1.5 起应用自带更新器，装在地上的版本会自己升级——所以**发版是一个对外动作，不能顺手做**。
+
+- 每个版本是否发布，先问项目所有者，得到明确同意才打 tag、建 Release。
+- 没有发布的改动，全部累积在下面的「未发布 / Unreleased」里，按主题分组，写清用户能看到的变化。
+- 发布时才把「未发布」整段提成正式版本号（`## X.Y.Z — 日期`），一次写全——包括期间所有中间改动，不遗漏、不拆成几次补写。
+- 打 tag 前必须：本地测试全绿、`check_strings.py --strict` 通过、Release 构建并装机自测通过。
+- 一旦发布，资产保留；旧版本 Release 可以删（应用只读 `/releases/latest`），但 git tag 永久保留。
+
+Since 1.5 the app updates itself, so shipping a release is an outward-facing act, not a side
+effect of a commit. Whether to publish is always the owner's decision; unreleased work accumulates
+under "Unreleased" and is written into the next version in one pass.
+
+---
+
+## 未发布 / Unreleased
+
+### 中文
+
+- **英文界面里混着中文倒计时**：切到英文后，概览页「下次同步」仍显示 `5小时59分钟`。原因是 `Text(date, style: .relative)` 按系统区域格式化，不跟随应用内语言。现在根视图注入 `locale`，英文界面显示 `5 hr, 58 min`。
+- GitHub 主页补齐界面截图：中文区用中文界面，English 区用英文界面。
+
+### English
+
+- **Chinese leaked into the English UI**: with English selected, the dashboard countdown still read `5小时59分钟`, because `Text(date, style: .relative)` formats with the system locale rather than the in-app language. Root views now inject a `locale`, so English shows `5 hr, 58 min`.
+- README now shows the Chinese UI in the Chinese section and the English UI in the English section.
+
 ---
 
 ## 1.0.11 — 2026-12-11

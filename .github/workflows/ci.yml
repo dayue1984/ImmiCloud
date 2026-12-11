@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Toolchain
         run: |
@@ -33,7 +33,7 @@ jobs:
         run: brew install xcodegen
 
       - name: Cache SwiftPM checkouts and DerivedData
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
@@ -85,7 +85,7 @@ jobs:
 
       - name: Upload app artifact (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ImmiCloud-${{ github.ref_name }}
           path: |
