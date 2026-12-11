@@ -4,7 +4,7 @@ import AppKit
 
 @MainActor
 final class SyncEngine {
-    private let appState: AppState
+    private let host: SyncHost
     private var checkpointCounter = 0
     private var pendingCheckpointIds: [String] = []
     // PERF: the checkpoint rewrites the entire processed-id set each time.
@@ -13,15 +13,16 @@ final class SyncEngine {
     // so a coarser checkpoint only loses a few re-checks on resume.
     private let checkpointInterval = 200
     private var currentSession: SyncSession?
+    private var pendingTail: Task<Void, Never>?
     /// Identity of this sync run; see startSync.
     private var runID = UUID()
-    var isCurrentRun: Bool { appState.isSyncing && appState.syncRunID == runID }
+    var isCurrentRun: Bool { host.isSyncing && host.syncRunID == runID }
 
     /// True when this loop must stop. A superseded run exits without touching the
     /// shared state — calling finishSync() there would cancel the run that replaced it.
     private func stopIfSuperseded() -> Bool {
-        if appState.syncRunID != runID { return true }
-        if !appState.isSyncing {
+        if host.syncRunID != runID { return true }
+        if !host.isSyncing {
             handleCancellation()
             return true
         }
@@ -29,8 +30,8 @@ final class SyncEngine {
     }
     private var sessionBytesTransferred: Int64 = 0
 
-    init(appState: AppState) {
-        self.appState = appState
+    init(host: SyncHost) {
+        self.host = host
     }
 
     // MARK: - Photos Preflight
@@ -55,11 +56,11 @@ final class SyncEngine {
             status = await PhotoLibraryService.shared.requestAccess()
         }
 
-        appState.photosAuthorization = status
+        host.photosAuthorization = status
 
         guard status == .authorized || status == .limited else {
-            appState.photosAccessBlocked = true
-            appState.syncProgress.phase = .failed
+            host.photosAccessBlocked = true
+            host.syncProgress.phase = .failed
             AppLogger.shared.error(
                 "Sync stopped: Photos access is \(status == .denied ? "denied" : "restricted"). " +
                 "Enable ImmiCloud in System Settings > Privacy & Security > Photos.",
@@ -68,7 +69,7 @@ final class SyncEngine {
             return false
         }
 
-        appState.photosAccessBlocked = false
+        host.photosAccessBlocked = false
         return true
     }
 
@@ -89,32 +90,32 @@ final class SyncEngine {
         // preflight below awaits, and every start request that arrived during that
         // await slipped past this guard: a dozen upload loops sharing one progress
         // object, "5 737 to go" that never reached the end.
-        guard !appState.isSyncing else {
+        guard !host.isSyncing else {
             AppLogger.shared.info("Sync already running — start request ignored", category: "Sync")
             return
         }
-        guard appState.hasValidCredentials else {
+        guard host.hasValidCredentials else {
             AppLogger.shared.error("Cannot sync: server credentials not configured", category: "Sync")
             return
         }
 
-        appState.isSyncing = true
-        appState.syncProgress = SyncProgress()
+        host.isSyncing = true
+        host.syncProgress = SyncProgress()
         RuntimeStateMarker.note("syncing")
 
         // Identifies this run. A loop only keeps going while it is still the run the
         // app believes in, so a stale loop left over from an older start exits.
         runID = UUID()
-        appState.syncRunID = runID
+        host.syncRunID = runID
 
         // Preflight: ask for Photos access instead of failing silently later.
         guard await ensurePhotosAccess() else {
-            if appState.syncRunID == runID { appState.isSyncing = false }
+            if host.syncRunID == runID { host.isSyncing = false }
             return
         }
         guard isCurrentRun else { return }
-        let isDryRun = appState.config.isDryRun
-        let filterConfig = appState.config.filterConfig
+        let isDryRun = host.config.isDryRun
+        let filterConfig = host.config.filterConfig
         sessionBytesTransferred = 0
 
         // Create sync session for progress persistence
@@ -127,24 +128,24 @@ final class SyncEngine {
         AppLogger.shared.info("Sync started\(isDryRun ? " [DRY RUN]" : "")", category: "Sync")
 
         // --- Phase 0: Wake Photos (optional) ---
-        if appState.config.wakePhotosBeforeSync {
-            await PhotosWaker.wakeAndWait(seconds: appState.config.photosWakeDelay)
+        if host.config.wakePhotosBeforeSync {
+            await PhotosWaker.wakeAndWait(seconds: host.config.photosWakeDelay)
             if stopIfSuperseded() { return }
         }
 
         // --- Phase 1: Scan Photos Library ---
-        appState.syncProgress.phase = .scanning
+        host.syncProgress.phase = .scanning
 
         // Access can also be revoked while a sync is running.
         let authStatus = PhotoLibraryService.shared.currentAuthorizationStatus()
         guard authStatus == .authorized || authStatus == .limited else {
-            appState.photosAccessBlocked = true
+            host.photosAccessBlocked = true
             AppLogger.shared.error("Cannot sync: Photos access was revoked", category: "Sync")
             finishSync(phase: .failed)
             return
         }
 
-        let fetchResult = await PhotoLibraryService.shared.fetchAssets(after: appState.config.startDate, filterConfig: filterConfig)
+        let fetchResult = await PhotoLibraryService.shared.fetchAssets(after: host.config.startDate, filterConfig: filterConfig)
 
         AppLogger.shared.info(
             "Scanned \(fetchResult.assets.count) assets (\(fetchResult.filteredOut) filtered by Start Date, \(fetchResult.totalInLibrary) total in library)",
@@ -154,7 +155,7 @@ final class SyncEngine {
         if stopIfSuperseded() { return }
 
         // --- Phase 2: Filter against ledger ---
-        appState.syncProgress.phase = .filtering
+        host.syncProgress.phase = .filtering
 
         var assetsToProcess: [PHAsset] = []
 
@@ -225,14 +226,14 @@ final class SyncEngine {
         }
 
         // Publish once instead of one UI notification per asset
-        appState.syncProgress.skippedAssets += skippedByFilter
+        host.syncProgress.skippedAssets += skippedByFilter
 
         AppLogger.shared.info(
-            "\(assetsToProcess.count) new assets to process, \(appState.syncProgress.skippedAssets) already in ledger",
+            "\(assetsToProcess.count) new assets to process, \(host.syncProgress.skippedAssets) already in ledger",
             category: "Sync"
         )
 
-        appState.syncProgress.totalAssets = assetsToProcess.count
+        host.syncProgress.totalAssets = assetsToProcess.count
 
         if stopIfSuperseded() { return }
 
@@ -244,10 +245,10 @@ final class SyncEngine {
         }
 
         // --- Phase 3+4: Fingerprint + Upload (concurrent) ---
-        appState.syncProgress.phase = .uploading
-        appState.menuBarController?.startSyncingAnimation()
-        let client = ImmichClient(baseURL: appState.serverURL, apiKey: appState.apiKey)
-        let concurrency = max(1, min(appState.config.concurrentUploadCount, 5))
+        host.syncProgress.phase = .uploading
+        host.menuBarController?.startSyncingAnimation()
+        let client = ImmichClient(baseURL: host.serverURL, apiKey: host.apiKey)
+        let concurrency = max(1, min(host.config.concurrentUploadCount, 5))
         checkpointCounter = 0
 
         // Track processed asset IDs for checkpoint
@@ -276,7 +277,7 @@ final class SyncEngine {
                         let settled = await self.processAssetWithRetry(asset, client: client, isDryRun: isDryRun)
                         return settled ? asset.localIdentifier : nil
                     }
-                    appState.syncProgress.activeUploadCount = min(index, concurrency)
+                    host.syncProgress.activeUploadCount = min(index, concurrency)
                 }
 
                 // As each task completes, add the next one
@@ -295,14 +296,14 @@ final class SyncEngine {
                     if index < assetsToProcess.count {
                         let asset = assetsToProcess[index]
                         index += 1
-                        appState.syncProgress.activeUploadCount = min(appState.syncProgress.activeUploadCount + 1, concurrency)
+                        host.syncProgress.activeUploadCount = min(host.syncProgress.activeUploadCount + 1, concurrency)
                         group.addTask { [weak self] in
                             guard let self else { return nil }
                             let settled = await self.processAssetWithRetry(asset, client: client, isDryRun: isDryRun)
                             return settled ? asset.localIdentifier : nil
                         }
                     } else {
-                        appState.syncProgress.activeUploadCount = max(0, appState.syncProgress.activeUploadCount - 1)
+                        host.syncProgress.activeUploadCount = max(0, host.syncProgress.activeUploadCount - 1)
                     }
                 }
             }
@@ -312,9 +313,9 @@ final class SyncEngine {
 
         // Clear checkpoint on successful completion
         SyncCheckpoint.clear()
-        appState.syncProgress.activeUploadCount = 0
+        host.syncProgress.activeUploadCount = 0
 
-        let p = appState.syncProgress
+        let p = host.syncProgress
         let summary = "\(p.uploadedAssets) uploaded, \(p.skippedAssets) skipped, \(p.failedAssets) failed"
         AppLogger.shared.info("Sync complete\(isDryRun ? " [DRY RUN]" : ""): \(summary)", category: "Sync")
         finishSync(phase: .complete)
@@ -324,8 +325,8 @@ final class SyncEngine {
 
     @discardableResult
     func processAssetWithRetry(_ phAsset: PHAsset, client: ImmichClient, isDryRun: Bool) async -> Bool {
-        let retryEnabled = appState.config.retryEnabled
-        let maxRetries = appState.config.maxRetries
+        let retryEnabled = host.config.retryEnabled
+        let maxRetries = host.config.maxRetries
         let policy = RetryPolicy(maxRetries: maxRetries)
 
         // Pre-resolve filename once so retry logs are human-readable
@@ -351,7 +352,7 @@ final class SyncEngine {
                     "Retry \(attempt)/\(maxRetries) for '\(filename)' after \(String(format: "%.1f", delay))s — \(lastError?.localizedDescription ?? "unknown error")",
                     category: "Sync"
                 )
-                appState.syncProgress.retryCount += 1
+                host.syncProgress.retryCount += 1
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard isCurrentRun else { return false }
             }
@@ -388,7 +389,7 @@ final class SyncEngine {
         let resourceInfo = await PhotoLibraryService.shared.resourceInfo(for: phAsset)
         let filename = resourceInfo?.filename ?? "unknown"
         let estimatedSize = resourceInfo?.fileSize ?? 0
-        appState.syncProgress.currentAssetName = filename
+        host.syncProgress.currentAssetName = filename
 
         let mediaType: MediaType
         switch phAsset.mediaType {
@@ -458,8 +459,8 @@ final class SyncEngine {
                 mediaType: mediaType,
                 matchingAssetId: matchingId
             )
-            appState.syncProgress.skippedAssets += 1
-            appState.syncProgress.processedAssets += 1
+            host.syncProgress.skippedAssets += 1
+            host.syncProgress.processedAssets += 1
             return
         }
 
@@ -514,8 +515,8 @@ final class SyncEngine {
                     "Uploaded \(filename) (\(response.id)) but the ledger write failed: \(error.localizedDescription). The asset is on the server; it will be re-checked on the next sync instead of being uploaded again.",
                     category: "Sync"
                 )
-                appState.syncProgress.uploadedAssets += 1
-                appState.syncProgress.processedAssets += 1
+                host.syncProgress.uploadedAssets += 1
+                host.syncProgress.processedAssets += 1
                 return
             }
 
@@ -526,8 +527,8 @@ final class SyncEngine {
             )
         }
 
-        appState.syncProgress.uploadedAssets += 1
-        appState.syncProgress.processedAssets += 1
+        host.syncProgress.uploadedAssets += 1
+        host.syncProgress.processedAssets += 1
     }
 
     // MARK: - Materialization with Timeout
@@ -579,8 +580,8 @@ final class SyncEngine {
         localId: String, fingerprint: String?, date: Date?,
         mediaType: MediaType, error: String, isDryRun: Bool
     ) async {
-        appState.syncProgress.failedAssets += 1
-        appState.syncProgress.processedAssets += 1
+        host.syncProgress.failedAssets += 1
+        host.syncProgress.processedAssets += 1
 
         guard !isDryRun else { return }
 
@@ -599,21 +600,22 @@ final class SyncEngine {
 
     func finishSync(phase: SyncPhase) {
         // A superseded run must not overwrite the state of the current one.
-        guard appState.syncRunID == runID else {
+        guard host.syncRunID == runID else {
             currentSession = nil
             return
         }
-        appState.syncProgress.phase = phase
-        appState.syncProgress.currentAssetName = nil
-        appState.syncProgress.activeUploadCount = 0
-        appState.isSyncing = false
+        host.syncProgress.phase = phase
+        host.syncProgress.currentAssetName = nil
+        host.syncProgress.activeUploadCount = 0
+        host.isSyncing = false
         RuntimeStateMarker.note("idle")
 
-        // Clear dock badge
-        NSApp.dockTile.badgeLabel = nil
+        // Clear dock badge. Nil in the sync worker, which has no NSApplication — this used
+        // to be an implicitly-unwrapped optional and crashed every worker run at completion.
+        NSApp?.dockTile.badgeLabel = nil
 
         // Post notification
-        let p = appState.syncProgress
+        let p = host.syncProgress
 
         // Finalize sync session
         if var session = currentSession {
@@ -626,13 +628,14 @@ final class SyncEngine {
             session.totalSkipped = p.skippedAssets
             session.totalFailed = p.failedAssets
             session.bytesTransferred = sessionBytesTransferred
-            Task {
+            let update = Task {
                 do {
                     try await LedgerStore.shared.updateSyncSession(session)
                 } catch {
                     AppLogger.shared.warning("Failed to update sync session: \(error.localizedDescription)", category: "Sync")
                 }
             }
+            pendingTail = update
             currentSession = nil
         }
 
@@ -640,18 +643,28 @@ final class SyncEngine {
             AppDelegate.postSyncCompleteNotification(
                 uploaded: p.uploadedAssets,
                 failed: p.failedAssets,
-                isDryRun: appState.config.isDryRun
+                isDryRun: host.config.isDryRun
             )
         } else if phase == .failed {
             AppDelegate.postSyncFailedNotification(error: "Sync failed. Check logs for details.")
         }
 
         // Update menu bar
-        appState.menuBarController?.stopSyncingAnimation(hadErrors: p.failedAssets > 0)
+        host.menuBarController?.stopSyncingAnimation(hadErrors: p.failedAssets > 0)
 
-        Task {
-            await appState.refreshLedgerStats()
+        let stats = Task {
+            await host.refreshLedgerStats()
         }
+        pendingTail = pendingTail.map { tail in
+            Task { await tail.value; await stats.value }
+        } ?? stats
+    }
+
+    /// `finishSync` hands its ledger writes to background tasks so the upload loop never
+    /// blocks on disk. The sync worker exits as soon as the run is over, which left every
+    /// worker-run session "in progress" in the history — it has to wait for these explicitly.
+    func waitForPendingWrites() async {
+        await pendingTail?.value
     }
 
     private func handleCancellation() {
@@ -667,34 +680,34 @@ final class SyncEngine {
             return
         }
 
-        let client = ImmichClient(baseURL: appState.serverURL, apiKey: appState.apiKey)
-        let isDryRun = appState.config.isDryRun
+        let client = ImmichClient(baseURL: host.serverURL, apiKey: host.apiKey)
+        let isDryRun = host.config.isDryRun
 
         // processAssetWithRetry bails out on its first line when the asset does not belong
         // to the *current* run (`isCurrentRun`). A forced single upload never went through
         // startSync, so it used to inherit a stale run id and silently do nothing —
         // the ledger entry was already reset to 'new', so the asset looked pending forever.
         runID = UUID()
-        appState.syncRunID = runID
-        if !appState.isSyncing {
-            appState.isSyncing = true
+        host.syncRunID = runID
+        if !host.isSyncing {
+            host.isSyncing = true
         }
         defer {
-            if appState.syncRunID == runID {
-                appState.isSyncing = false
+            if host.syncRunID == runID {
+                host.isSyncing = false
             }
         }
         AppLogger.shared.info("Force re-uploading asset: \(localAssetId)", category: "Preview")
         let settled = await processAssetWithRetry(phAsset, client: client, isDryRun: isDryRun)
         // finishSync() is what normally stops the menu bar animation, and it is skipped
         // for a standalone upload — without this the icon spins until the next full sync.
-        appState.menuBarController?.stopSyncingAnimation(hadErrors: !settled)
+        host.menuBarController?.stopSyncingAnimation(hadErrors: !settled)
         if !settled {
             AppLogger.shared.error("Force re-upload failed for asset: \(localAssetId)", category: "Preview")
         }
 
         Task {
-            await appState.refreshLedgerStats()
+            await host.refreshLedgerStats()
         }
     }
 

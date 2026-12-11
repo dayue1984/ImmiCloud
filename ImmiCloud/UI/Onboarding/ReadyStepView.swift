@@ -31,8 +31,7 @@ struct ReadyStepView: View {
                     appState.config.onboardingComplete = true
                     appState.selectedTab = .sync
                     Task {
-                        let engine = SyncEngine(appState: appState)
-                        await engine.startSync()
+                        await appState.runSync()
                     }
                 } label: {
                     Label(T("Start First Sync"), systemImage: "play.fill")

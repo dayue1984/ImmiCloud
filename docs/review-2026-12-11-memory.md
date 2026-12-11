@@ -230,3 +230,33 @@ if let data = line.data(using: .utf8) {
 
 - **helper 子进程**把扫描/上传挪出主进程：收益明确（主进程约 55 MB），但属于架构改动，需单独立项。
 - **`syncIntervalMinutes` 60 → 360**：现在不重复扫描了，但每小时一次全库扫描仍是主要的周期性开销；是否放宽取决于对「新照片多久上云」的要求，留给使用侧决定。
+
+---
+
+## 1.0.6：同步移入 helper 子进程
+
+1.0.5 之后新增的结构性改动：把「扫描 + 上传」从 UI 进程挪到同一可执行文件重新启动的子进程。
+
+**为什么这么做**：内存审查的结论是应用自身活跃堆只有 20–40 MB，空闲时那 90–130 MB 里大头是同步期间（枚举 28,812 个 `PHAsset`、导出媒体数据、上传缓冲）抬高、之后系统不回收的 `Malloc Small` 页。在进程内做任何分配层面的优化都改不动这块（1.0.4 的实验已证实），只有让承载它的进程退出。
+
+**实现**
+
+- `ImmiCloud/main.swift` 取代 `@main`：`--sync-worker` 参数走 `SyncWorkerMain.run()`，其余走 `ImmiCloudApp.main()`。同一个二进制、同一个包、同一份签名，所以直接继承应用已有的「照片」权限，不需要 helper bundle、XPC 服务或第二套签名。
+- `SyncHost` 协议：`SyncEngine` 从依赖 `AppState` 改为依赖这 11 个成员的最小协议，应用与 `WorkerHost` 各实现一份；同步逻辑仍然只有一套。
+- `WorkerProtocol`：标准输入输出管道，一行一条 JSON（`ready` / `progress` / `log` / `finished` / `failed`）。进度合并到 250 ms 一条、内容不变不重复发。
+- `SyncWorkerClient`：负责拉起子进程、读管道、把进度与日志回填到应用状态，退出后返回最终进度。
+- `AppState.runSync()` 统一入口：调度器、菜单栏、命令菜单、引导页、同步页按钮全部改走它；由它决定进程内还是 worker，并处理「权限未授予 / worker 起不来 / worker 中途失败」的回退。
+- 停止与退出：`isSyncing = false` 或应用退出都会终止 worker；worker 每 2 秒检查父进程存活，父进程消失即退出。
+- 修掉 `finishSync()` 里 `NSApp.dockTile` 的隐式解包（无 `NSApplication` 的进程每次收尾必崩），以及 worker 退出过早导致会话行停在 `in_progress`（新增 `waitForPendingWrites()`，worker 退出前等待账本写入完成）。
+
+**实测（本机 28,812 项）**
+
+| 指标 | 1.0.5（进程内同步） | 1.0.6（worker） |
+| --- | --- | --- |
+| 应用进程空闲 | 38–47 MB | 20 MB |
+| 应用进程峰值 | 107 MB（每次同步） | 41 MB |
+| 同步自身内存 | 留在应用进程里不回收 | worker 峰值 126 MB，退出即归零 |
+
+**开关**：`config.json` 的 `syncInWorker`（默认 `true`）；环境变量 `IMMICLOUD_NO_WORKER=1` 可临时回到进程内同步，便于对比排查。
+
+**已知边界**：预览页/选择性同步页的「浏览全库」仍然在应用进程内扫描（用户主动打开才发生），这部分未迁移；worker 运行期间应用若被强制结束，worker 会在 2 秒内自行退出，账本走 SQLite WAL，不会留下半写的记录。

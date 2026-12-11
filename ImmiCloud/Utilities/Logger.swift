@@ -76,6 +76,9 @@ final class AppLogger {
 
     private(set) var events: [LogEvent] = []
     var onNewEvent: ((LogEvent) -> Void)?
+    /// The sync worker turns this off: it forwards its events to the app over the pipe, and
+    /// the app writes them — two processes appending to (and rotating) one file loses lines.
+    var fileWritingEnabled = true
 
     /// The event buffer dies with the process, which made "Sync failed — check the
     /// logs" unactionable after a relaunch. Every event is also appended to
@@ -113,7 +116,7 @@ final class AppLogger {
     }
 
     private func appendToFile(_ event: LogEvent) {
-        guard event.level != .debug else { return }
+        guard fileWritingEnabled, event.level != .debug else { return }
         let line = "[\(Self.timestampFormatter.string(from: event.timestamp))] [\(event.level.rawValue)] [\(event.category)] \(event.message)\n"
         writeQueue.async { [fileWriter] in
             fileWriter.append(line)

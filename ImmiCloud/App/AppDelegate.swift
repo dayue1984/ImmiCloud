@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // A worker must never outlive the app: it would keep uploading with no window.
+        SyncWorkerClient.terminateAll()
         // Log writes are queued off the main thread; drain them before the process dies so
         // the lines describing the shutdown are actually on disk.
         AppLogger.shared.flush()

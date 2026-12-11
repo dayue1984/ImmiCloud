@@ -1,6 +1,5 @@
 import SwiftUI
 
-@main
 struct ImmiCloudApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var appState = AppState()

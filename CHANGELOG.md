@@ -4,6 +4,42 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 
 ---
 
+## 1.0.6 — 2026-12-11
+
+### 中文
+
+**同步移入独立进程。** 一次完整同步要枚举两万九千个 `PHAsset`、导出图片/视频数据、持有上传缓冲；这些分配抬高的是「已释放但未归还」的分配器水位，macOS 不会收回，于是长期挂机的应用稳定停在 90–130 MB。现在同步在这个应用的**另一个进程**里跑，跑完进程退出，内存随之消失。
+
+- 新增 `--sync-worker` 模式：与应用同一个可执行文件、同一个包、同一份签名，重建时只是启动参数不同，因此继承应用已有的「照片」权限，不需要额外的 helper bundle、XPC 服务或独立签名。
+- 应用与 worker 之间走标准输入输出管道，一行一条 JSON：`ready` / `progress` / `log` / `finished` / `failed`。进度合并到每 250 ms 一条、内容不变不重复发，避免每次进度变化都把主线程叫醒。
+- worker 的日志通过管道回传给应用，由应用统一写日志文件并在「日志」页显示（两个进程同时写同一个文件会互相覆盖轮转）。
+- 应用的调度器、菜单栏、命令菜单、首屏引导、同步页按钮统一走 `AppState.runSync()`，由它决定这次同步在进程内还是交给 worker。
+- **失败自动回退**：照片权限尚未授权（只有应用能弹权限框）、worker 起不来、worker 中途出错时，自动改由应用进程内完成这次同步，不会出现「点了同步什么都没发生」。
+- 停止同步、退出应用都会终止 worker 进程；worker 每 2 秒检查父进程是否还在，父进程消失就自行退出，不会留在后台继续上传。
+- `SyncEngine` 不再直接依赖 `AppState`，改为依赖 `SyncHost` 协议（应用与 worker 各实现一份），同步逻辑只有一套。
+- 新增配置项 `syncInWorker`（默认 `true`）；设 `false` 或环境变量 `IMMICLOUD_NO_WORKER=1` 可回到进程内同步。
+- 修掉一个只在 worker 里才暴露的崩溃：`finishSync()` 里 `NSApp.dockTile` 是隐式解包，无 `NSApplication` 的进程一收尾就崩。
+
+实测（本机 28,812 项图库，一次全库同步）：应用进程空闲 20 MB、**峰值 41 MB**（1.0.5 每次同步峰值 107 MB 且水位不再回落）；worker 自身峰值 126 MB，退出后归零。
+
+### English
+
+**Sync moved into its own process.** A full sync enumerates ~29,000 `PHAsset`s, exports image/video data and holds upload buffers; those allocations raise the malloc high-water mark, and macOS does not hand the pages back — an app syncing hourly sat at 90–130 MB until relaunch. Sync now runs in a second process of the same app and its memory dies with it.
+
+- `--sync-worker` mode: the same executable, bundle and signature, just a different argument. It inherits the app's Photos permission, so no helper bundle, XPC service or second signing identity is involved.
+- The app and the worker talk over a stdout pipe, one JSON object per line: `ready` / `progress` / `log` / `finished` / `failed`. Progress is coalesced to at most one message per 250 ms and dropped when nothing changed, so the app's main actor is not woken 28,000 times.
+- Worker log events travel back over the pipe and are written by the app, so the log file and the Logs tab stay complete (two processes appending to one rotating file loses lines).
+- Every entry point — scheduler, menu bar, menu command, onboarding, sync buttons — now goes through `AppState.runSync()`, which decides whether the run goes to the worker.
+- **Automatic fallback**: an ungranted Photos permission (only the app can show the prompt), a worker that fails to launch, or a worker that dies mid-run all fall back to an in-process sync instead of doing nothing.
+- Stopping a sync and quitting the app terminate the worker; the worker also exits within 2 s if its parent disappears, so it can never keep uploading unwatched.
+- `SyncEngine` no longer depends on `AppState` but on a `SyncHost` protocol, implemented by the app and by the worker — one sync implementation, not two.
+- New `syncInWorker` setting (default `true`); `false` or `IMMICLOUD_NO_WORKER=1` restores in-process sync.
+- Fixed a crash that only the worker could hit: `finishSync()` touched `NSApp.dockTile` through an implicitly-unwrapped optional, and a process without `NSApplication` crashed at the end of every run.
+
+Measured on this machine (28,812 items, one full sync): app idle footprint 20 MB, **peak 41 MB** (1.0.5 peaked at 107 MB per sync and never gave the pages back); the worker itself peaks at 126 MB and returns to zero when it exits.
+
+---
+
 ## 1.0.5 — 2026-12-11
 
 ### 中文

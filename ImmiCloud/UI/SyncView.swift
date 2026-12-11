@@ -178,8 +178,7 @@ struct SyncView: View {
                 if SyncEngine.hasCheckpoint {
                     Button {
                         Task {
-                            let engine = SyncEngine(appState: appState)
-                            await engine.startSync(resuming: true)
+                            await appState.runSync(resuming: true)
                         }
                     } label: {
                         Label(T("Resume Previous"), systemImage: "arrow.uturn.forward")
@@ -237,8 +236,7 @@ struct SyncView: View {
     private func startSyncButton(label: String, icon: String) -> some View {
         Button {
             Task {
-                let engine = SyncEngine(appState: appState)
-                await engine.startSync()
+                await appState.runSync()
             }
         } label: {
             Label(T(label), systemImage: icon)

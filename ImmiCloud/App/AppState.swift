@@ -3,7 +3,7 @@ import Photos
 
 @Observable
 @MainActor
-final class AppState {
+final class AppState: SyncHost {
     // MARK: - Navigation
     var selectedTab: SidebarTab? = .dashboard
 
@@ -25,7 +25,17 @@ final class AppState {
     }
 
     // MARK: - Sync Status
-    var isSyncing = false
+    /// Setting this to `false` is how the Stop buttons cancel a run. When the sync is
+    /// running in the worker process, flipping the flag only stops the UI from updating —
+    /// the child keeps uploading unless it is told to stop, so kill it here.
+    var isSyncing = false {
+        didSet {
+            if !isSyncing, SyncWorkerClient.isRunning {
+                SyncWorkerClient.terminateAll()
+                AppLogger.shared.info("Sync worker stopped on request", category: "Sync")
+            }
+        }
+    }
     var syncProgress = SyncProgress()
     /// Bumped by every sync run; loops compare it to stop when they are superseded.
     var syncRunID = UUID()
@@ -425,6 +435,92 @@ final class AppState {
         }
     }
 
+    // MARK: - Sync Entry Point
+
+    /// The one place that starts a sync. Everything (scheduler, menu bar, commands, views)
+    /// goes through here, so the decision "who runs this sync" lives in one spot.
+    ///
+    /// A full sync enumerates the whole library and holds upload buffers; in the app process
+    /// those pages are never returned to the system, which is what kept the idle footprint at
+    /// 90–130 MB. The default is therefore to hand the run to a separate process and let its
+    /// memory disappear when it exits. It falls back to an in-process run whenever the worker
+    /// cannot be used (Photos permission not granted yet — only the app can show the prompt —
+    /// or the worker failed to start), so a sync never silently does nothing.
+    func runSync(resuming: Bool = false) async {
+        guard !isSyncing else {
+            AppLogger.shared.info("Sync already running — start request ignored", category: "Sync")
+            return
+        }
+        guard hasValidCredentials else {
+            AppLogger.shared.error("Cannot sync: server credentials not configured", category: "Sync")
+            return
+        }
+
+        guard Self.shouldRunSyncInWorker(config: config) else {
+            await SyncEngine(host: self).startSync(resuming: resuming)
+            return
+        }
+
+        await runSyncInWorker(resuming: resuming)
+    }
+
+    private static func shouldRunSyncInWorker(config: AppConfig) -> Bool {
+        guard config.syncInWorker else { return false }
+        if ProcessInfo.processInfo.environment["IMMICLOUD_NO_WORKER"] == "1" { return false }
+        // Read the live authorization rather than the cached one: `.notDetermined` means the
+        // prompt still has to be shown, and only the app can show it. Anything not granted
+        // runs in-process so the existing "Photos access blocked" UI appears.
+        let status = PhotoLibraryService.shared.currentAuthorizationStatus()
+        return status == .authorized || status == .limited
+    }
+
+    private func runSyncInWorker(resuming: Bool) async {
+        isSyncing = true
+        syncProgress = SyncProgress()
+        let runID = UUID()
+        syncRunID = runID
+        menuBarController?.startSyncingAnimation()
+        AppLogger.shared.info("Sync started (worker process)", category: "Sync")
+
+        let outcome = await SyncWorkerClient.run(
+            resuming: resuming,
+            onProgress: { [weak self] progress in
+                guard let self, self.syncRunID == runID, self.isSyncing else { return }
+                self.syncProgress = progress
+            },
+            onLog: { event in
+                AppLogger.shared.log(event.message, level: event.level, category: event.category)
+            }
+        )
+
+        // A newer run took over (or the user stopped this one): leave its state alone.
+        guard syncRunID == runID else { return }
+
+        switch outcome {
+        case .finished(let result):
+            syncProgress = result.progress
+            AppLogger.shared.info(
+                "Worker sync finished — \(result.progress.uploadedAssets) uploaded, " +
+                "\(result.progress.failedAssets) failed, \(result.progress.skippedAssets) already synced",
+                category: "Sync"
+            )
+            photosAccessBlocked = result.photosAccessBlocked
+            isSyncing = false
+            menuBarController?.stopSyncingAnimation(hadErrors: syncProgress.failedAssets > 0)
+            await refreshLedgerStats()
+            await refreshSelectionCount()
+
+        case .failed(let reason):
+            isSyncing = false
+            menuBarController?.stopSyncingAnimation(hadErrors: true)
+            AppLogger.shared.warning(
+                "Worker sync failed (\(reason)) — retrying in this process",
+                category: "Sync"
+            )
+            await SyncEngine(host: self).startSync(resuming: resuming)
+        }
+    }
+
     func forceReUpload(localAssetId: String) async {
         guard !isSyncing else {
             AppLogger.shared.warning("Cannot force re-upload while sync is in progress", category: "Preview")
@@ -440,7 +536,7 @@ final class AppState {
 
             // isSyncing must be true so processAssetWithRetry's guard passes
             isSyncing = true
-            let syncEngine = SyncEngine(appState: self)
+            let syncEngine = SyncEngine(host: self)
             await syncEngine.forceUploadSingleAsset(localAssetId: localAssetId)
             isSyncing = false
 

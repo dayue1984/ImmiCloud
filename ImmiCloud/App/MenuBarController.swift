@@ -151,8 +151,7 @@ final class MenuBarController {
     @objc private func syncNow() {
         guard let appState else { return }
         Task {
-            let engine = SyncEngine(appState: appState)
-            await engine.startSync()
+            await appState.runSync()
         }
     }
 

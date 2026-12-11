@@ -29,6 +29,9 @@ struct AppConfig: Codable {
     var wakePhotosBeforeSync: Bool = false
     var photosWakeDelay: Int = 60  // seconds
 
+    // v1.0.6: Run syncs in a separate process (see SyncWorkerMain); the UI process stays small.
+    var syncInWorker: Bool = true
+
     init() {}
 
     init(from decoder: Decoder) throws {
@@ -48,6 +51,7 @@ struct AppConfig: Codable {
         snapshotsEnabled = try container.decodeIfPresent(Bool.self, forKey: .snapshotsEnabled) ?? true
         wakePhotosBeforeSync = try container.decodeIfPresent(Bool.self, forKey: .wakePhotosBeforeSync) ?? false
         photosWakeDelay = try container.decodeIfPresent(Int.self, forKey: .photosWakeDelay) ?? 60
+        syncInWorker = try container.decodeIfPresent(Bool.self, forKey: .syncInWorker) ?? true
     }
 
     // MARK: - Persistence

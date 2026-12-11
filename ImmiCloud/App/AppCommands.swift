@@ -38,8 +38,7 @@ struct AppCommands: Commands {
         CommandMenu(T("Sync")) {
             Button(T("Start Sync")) {
                 Task {
-                    let engine = SyncEngine(appState: appState)
-                    await engine.startSync()
+                    await appState.runSync()
                 }
             }
             .keyboardShortcut("s", modifiers: [.command, .shift])

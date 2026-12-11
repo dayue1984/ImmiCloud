@@ -129,8 +129,7 @@ final class SyncScheduler {
         }
 
         AppLogger.shared.info("Triggering scheduled sync", category: "Scheduler")
-        let engine = SyncEngine(appState: appState)
-        await engine.startSync()
+        await appState.runSync()
 
         // Reschedule after sync completes
         scheduleNextTimer()

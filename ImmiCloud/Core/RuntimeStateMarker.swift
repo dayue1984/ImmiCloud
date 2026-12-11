@@ -14,12 +14,17 @@ enum RuntimeStateMarker {
     /// Overridable so tests do not touch the real data directory.
     static var fileURL: URL = AppPaths.file("runtime-state.txt")
 
+    /// Set by the sync worker. The marker describes the app's own run; a worker rewriting it
+    /// would make the next launch report a crash that never happened.
+    nonisolated(unsafe) static var isWorkerProcess = false
+
     private static let lock = NSLock()
     private static var startedAt = Date()
 
     /// Written at launch. Reports — and keeps a copy of — the previous run if it never exited.
     @MainActor
     static func begin() {
+        guard !isWorkerProcess else { return }
         let previous = read()
         startedAt = Date()
         note("idle")
@@ -35,6 +40,7 @@ enum RuntimeStateMarker {
 
     /// Rewrites the marker with the current activity. Cheap enough to call per batch.
     static func note(_ activity: String) {
+        guard !isWorkerProcess else { return }
         lock.lock()
         let started = startedAt
         lock.unlock()
