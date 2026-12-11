@@ -18,7 +18,27 @@ enum AppPaths {
     }
 
     /// `~/Library/Application Support/ImmiCloud` — migrated from the legacy folder on first use.
+    ///
+    /// Two overrides exist, and both matter:
+    /// - `IMMICLOUD_DATA_DIR` lets a build be pointed at a scratch directory.
+    /// - Under XCTest the directory is redirected to a temp folder. The suite changes settings
+    ///   (sync interval, dry run) and `AppConfig` persists on every change, so running the tests
+    ///   used to rewrite the *installed* app's config.json — the sync interval flip-flopped
+    ///   between the user's value and the test fixture's 60 minutes depending on who ran last.
     static let dataDirectory: URL = {
+        let environment = ProcessInfo.processInfo.environment
+        if let override = environment["IMMICLOUD_DATA_DIR"], !override.isEmpty {
+            let url = URL(fileURLWithPath: override, isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        if environment["XCTestConfigurationFilePath"] != nil {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ImmiCloudTests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+
         let target = applicationSupport.appendingPathComponent(folderName, isDirectory: true)
         let legacy = applicationSupport.appendingPathComponent(legacyFolderName, isDirectory: true)
         migrateIfNeeded(from: legacy, to: target)

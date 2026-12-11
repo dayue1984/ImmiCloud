@@ -13,6 +13,10 @@ final class SyncScheduler {
     /// the 5 s launch sync below — another full library scan. Both are now one-shot per process.
     private static var didRunLaunchSync = false
 
+    /// `AppState.init` starts the scheduler and the root view's `.task` calls `start()` again
+    /// as soon as a window appears; without this the log shows two "Scheduler started" lines.
+    private var isStarted = false
+
     private(set) var nextSyncDate: Date?
     private(set) var isPaused: Bool = false
 
@@ -35,6 +39,8 @@ final class SyncScheduler {
 
     func start() {
         guard let appState, appState.config.autoSyncEnabled else { return }
+        guard !isStarted else { return }
+        isStarted = true
 
         // Observe system wake. Only once: a second registration would outlive the scheduler
         // that created it and keep firing after that instance is gone.
@@ -70,6 +76,7 @@ final class SyncScheduler {
     }
 
     func stop() {
+        isStarted = false
         timer?.invalidate()
         timer = nil
         nextSyncDate = nil

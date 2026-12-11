@@ -4,6 +4,22 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 
 ---
 
+## 1.0.9 — 2026-12-11
+
+### 中文
+
+- **修复：运行测试会改写已安装应用的配置。** 测试里改了同步间隔等设置，而配置保存是即时的，于是 `config.json` 被写入测试用的值——同步间隔在「你设置的值」和「测试里的 60 分钟」之间来回跳。现在测试环境的数据目录被重定向到临时目录，测试不再碰真实账本与配置。
+- **修复：日志里出现两条「Scheduler started」。** 进程级启动与窗口出现各调用了一次 `start()`，现在只认第一次，重复调用直接返回。
+- 新增 `IMMICLOUD_DATA_DIR` 环境变量，可把数据目录指到任意位置（排查和演练用）。
+
+### English
+
+- **Fixed: running the test suite rewrote the installed app's config.** Tests changed settings such as the sync interval, and config persistence is immediate, so `config.json` was overwritten with test values — the interval flip-flopped between the user's value and the fixture's 60 minutes. The data directory is now redirected to a temporary folder under XCTest, so tests no longer touch the real ledger or config.
+- **Fixed: two "Scheduler started" lines per launch.** Process-level startup and the root view's `.task` both called `start()`; only the first call now takes effect.
+- New `IMMICLOUD_DATA_DIR` environment variable to point the data directory elsewhere (debugging and rehearsals).
+
+---
+
 ## 1.0.8 — 2026-12-11
 
 ### 中文
