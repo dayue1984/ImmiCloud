@@ -44,3 +44,9 @@ bin/
 # Release artifacts
 *.dmg
 *.zip
+
+# iCloud/Dropbox conflict copies — never part of the project
+* 2.*
+* 3.*
+* 2
+* 3
