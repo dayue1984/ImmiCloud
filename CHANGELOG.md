@@ -4,6 +4,19 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 
 ---
 
+## 1.0.11 — 2026-12-11
+
+### 中文
+
+- 补上 1.0.10 的漏项：唤醒「照片」的那一分钟，状态文字原来要等同步进程回报才变，**界面上仍然先显示「空闲」**。现在由界面进程自己先置为「正在唤醒「照片」准备同步」，点下去立刻就变。
+- 日志里同时写明还要等多少秒（`Waking Photos first — waiting 60s for iCloud originals`）。
+
+### English
+
+- Completes 1.0.10: the status text for the wake minute only changed after the sync worker reported back, so the UI still showed "Idle" first. The UI process now sets "Waking Photos" itself, the moment the button is pressed, and the log says how long the wait is.
+
+---
+
 ## 1.0.10 — 2026-12-11
 
 ### 中文

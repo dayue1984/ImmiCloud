@@ -492,6 +492,17 @@ final class AppState: SyncHost {
         menuBarController?.startSyncingAnimation()
         AppLogger.shared.info("Sync started (worker process)", category: "Sync")
 
+        // The worker opens Photos and waits for iCloud originals before it scans, and it reports
+        // nothing until that wait is over — a minute of spinner over the word "Idle" reads as a
+        // hang. The phase is set here, in the UI process, so it shows up immediately.
+        if config.wakePhotosBeforeSync {
+            syncProgress.phase = .preparing
+            AppLogger.shared.info(
+                "Waking Photos first — waiting \(config.photosWakeDelay)s for iCloud originals",
+                category: "Sync"
+            )
+        }
+
         let outcome = await SyncWorkerClient.run(
             resuming: resuming,
             onProgress: { [weak self] progress in
