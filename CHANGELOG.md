@@ -4,6 +4,30 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 
 ---
 
+## 1.0.7 — 2026-12-11
+
+### 中文
+
+**应用内检查并安装更新。** 之前每次更新都要：下载 zip、退出应用、拖进「应用程序」。现在在「设置 → 关于」里点「检查更新」即可。
+
+- 读取本项目 GitHub Release（`api.github.com/repos/dayue1984/ImmiCloud/releases/latest`），按版本号逐段数字比较（`1.0.10` 正确判为大于 `1.0.9`）。
+- 「下载并安装」= 下载 zip → `ditto` 解压 → **校验签名证书** → 由一个脱离的脚本等应用退出后替换 `.app`、重新启动；复制失败会自动回滚到旧版本。
+- 安全：不是"HTTPS 就信"。下载的包必须由与本应用**同一个签名证书**签发（钉住证书 SHA-256），证书不符、bundle id 不符、未签名一律拒绝安装。
+- 同步进行中拒绝安装（不会打断正在上传的 worker）。
+- 新增无界面入口，便于验证与排障：`ImmiCloud --update-check`（只检查）、`ImmiCloud --update-install`（检查并安装）。
+
+### English
+
+**Check for and install updates from inside the app.** Until now updating meant: download the zip, quit, drag the new app into Applications. Now it is one button under Settings → About.
+
+- Reads this project's GitHub release (`/releases/latest`) and compares dotted version numbers numerically, so `1.0.10` correctly ranks above `1.0.9`.
+- "Download and Install" downloads the zip, extracts it with `ditto`, **verifies the signing certificate**, then a detached script waits for the app to quit, swaps the bundle and relaunches; a failed copy rolls back to the previous version.
+- Security: HTTPS is not treated as proof. The downloaded build must carry the same signing certificate as the running app (SHA-256 pinned); a different certificate, a different bundle identifier or an unsigned build is refused.
+- Refuses to install while a sync is running, so an upload is never cut off mid-file.
+- New headless entry points for testing: `ImmiCloud --update-check` and `ImmiCloud --update-install`.
+
+---
+
 ## 1.0.6 — 2026-12-11
 
 ### 中文

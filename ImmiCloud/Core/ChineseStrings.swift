@@ -569,6 +569,17 @@ enum ChineseStrings {
         "%d of %d records": "%d / %d 条记录",
         "Failed to copy database:": "复制数据库失败：",
 
+        "Check for Updates": "检查更新",
+        "Download and Install": "下载并安装",
+        "Release Notes": "更新说明",
+        "Updates are checked against the GitHub releases page.": "更新检查会读取本项目的 GitHub Release 页面。",
+        "Checking for updates…": "正在检查更新…",
+        "You're up to date": "已是最新版本",
+        "Version %@ is available": "发现新版本 %@",
+        "Downloading… %d%%": "正在下载… %d%%",
+        "Installing… ImmiCloud will restart": "正在安装，ImmiCloud 将自动重启",
+        "Update failed: %@": "更新失败：%@",
+
         "Menu Bar": "菜单栏",
         "Hide the menu bar icon": "隐藏菜单栏图标",
         "The icon disappears from the menu bar at once. ImmiCloud keeps running and syncing; open it again from the Dock or Finder. The setting is saved and checked at every launch.": "图标会立即从菜单栏消失。ImmiCloud 仍在后台运行和同步，可从程序坞或访达重新打开。设置会被保存，每次启动时自动检查。",

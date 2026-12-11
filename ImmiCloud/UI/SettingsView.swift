@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var showSnapshotsSheet = false
     @State private var showRestartRequiredAlert = false
     @State private var pendingDatabasePath: String?
+    @State private var updates = UpdateService.shared
 
     var body: some View {
         @Bindable var appState = appState
@@ -765,6 +766,10 @@ struct SettingsView: View {
 
                 Divider()
 
+                updatesRow
+
+                Divider()
+
                 HStack(spacing: 8) {
                     Image(systemName: "link")
                         .foregroundStyle(.blue)
@@ -786,6 +791,75 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
+    }
+
+    // MARK: - Updates
+
+    @ViewBuilder
+    private var updatesRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button(T("Check for Updates")) {
+                    Task { await updates.checkForUpdates() }
+                }
+                .disabled(updates.phase == .checking || isDownloadingUpdate)
+
+                if case .available(let release) = updates.phase {
+                    Button(T("Download and Install")) {
+                        Task { await updates.install(release) }
+                    }
+                }
+
+                if case .available(let release) = updates.phase {
+                    Button(T("Release Notes")) {
+                        NSWorkspace.shared.open(release.pageURL)
+                    }
+                    .buttonStyle(.link)
+                }
+
+                Spacer()
+            }
+
+            updateStatusText
+                .font(.caption)
+                .foregroundStyle(statusColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var isDownloadingUpdate: Bool {
+        switch updates.phase {
+        case .downloading, .installing: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusText: some View {
+        switch updates.phase {
+        case .idle:
+            Text(T("Updates are checked against the GitHub releases page."))
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(T("Checking for updates…"))
+            }
+        case .upToDate:
+            Text(T("You're up to date"))
+        case .available(let release):
+            Text(String(format: T("Version %@ is available"), release.version))
+        case .downloading(_, let fraction):
+            Text(String(format: T("Downloading… %d%%"), Int(fraction * 100)))
+        case .installing:
+            Text(T("Installing… ImmiCloud will restart"))
+        case .failed(let message):
+            Text(String(format: T("Update failed: %@"), message))
+        }
+    }
+
+    private var statusColor: Color {
+        if case .failed = updates.phase { return .red }
+        return .secondary
     }
 
     // MARK: - Connection Status
