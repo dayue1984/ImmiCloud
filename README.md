@@ -11,6 +11,10 @@
   <a href="#中文">中文</a> · <a href="#english">English</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/dayue1984/ImmiCloud/actions/workflows/ci.yml"><img src="https://github.com/dayue1984/ImmiCloud/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
 ---
 
 <a id="中文"></a>
