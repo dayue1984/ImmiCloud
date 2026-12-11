@@ -293,6 +293,8 @@ enum ChineseStrings {
         "Paused": "已暂停",
         "Pending": "待处理",
         "Percentage of ledger assets that have been successfully uploaded": "已上传资源占账本的比例",
+        "Uploaded share of the assets that can be uploaded — blocked duplicates and ignored assets are not counted": "已上传资源占「可上传资源」的比例——重复内容被阻止上传的、以及已忽略的资源不计入分母",
+        "Blocked / Ignored": "已阻止 / 已忽略",
         "Permanently delete all upload history — assets will be re-uploaded on next sync": "永久删除上传记录，下次同步会重新上传",
         "Permanently delete selected orphaned assets from the Immich server": "从服务器永久删除所选孤立资源",
         "Photos": "照片",

@@ -133,13 +133,17 @@ struct DashboardView: View {
 
                 ProgressView(value: appState.ledgerStats.uploadedPercentage, total: 100)
                     .tint(.green)
-                    .help(T("Percentage of ledger assets that have been successfully uploaded"))
+                    .help(T("Uploaded share of the assets that can be uploaded — blocked duplicates and ignored assets are not counted"))
+
+                Text("\(appState.ledgerStats.uploadedCount) / \(appState.ledgerStats.uploadableCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
 
                 HStack(spacing: 16) {
                     legendDot(color: .green, label: "Uploaded")
                     legendDot(color: .red, label: "Failed")
                     legendDot(color: .orange, label: "Pending")
-                    legendDot(color: .gray, label: "Other")
+                    legendDot(color: .gray, label: "Blocked / Ignored")
                     Spacer()
                 }
                 .font(.caption2)
