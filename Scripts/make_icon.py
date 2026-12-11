@@ -23,9 +23,11 @@ CLOUD_WIDTH = 0.585           # fraction of the icon width
 FAN_RADIUS = 580              # design units: bigger than the plate, so the wheel
                               # is the background and the squircle clips it
 
-# Flat glass palette — deeper than a "sky blue" so the silhouette survives the fan.
-CLOUD_FILL = (18, 68, 182)
-CLOUD_ALPHA = 219             # still lets a hint of the fan through, but reads solid
+# Flat glass palette — a lighter, airier blue than the first release: the cloud sits
+# on a saturated fan, and lifting its value (and dropping its opacity a touch) keeps
+# the silhouette readable without turning it into a grey slab.
+CLOUD_FILL = (22, 86, 198)
+CLOUD_ALPHA = 212             # still lets a hint of the fan through, but reads solid
 RIM_LIGHT = (154, 198, 255)
 SHADOW_COLOR = (12, 32, 82)
 

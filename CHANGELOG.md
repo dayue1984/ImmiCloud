@@ -45,7 +45,7 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 - 中英双语即时切换（564 条词表，⌥⌘1 / ⌥⌘2），构建前 `check_strings.py --strict` 拦截重复键、占位符不一致与漏译。
 - 外观：跟随系统 / 浅色 / 深色，立即生效并记忆。
 - 侧栏改用官方 Liquid Glass（`GlassEffectContainer` + `glassEffect(.regular.tint().interactive())` + `glassEffectID`）。
-- 新图标：满幅色盘 + 扁平玻璃深蓝云。
+- 新图标：满幅色盘 + 扁平玻璃云（1.0.3 起云体提亮、透明度上调一档，蓝色仍不偏紫）。
 - 移除上游的自动更新检查，帮助文档同步改写。
 - 概览页「上传进度」此前把「已阻止」（内容重复，永远不会上传）与「已忽略」也算进分母，同步全部完成后仍停在 83% 左右；改为按「可上传资源」计算，并在进度条下给出 `已上传 / 可上传` 的实数。
 - 启动路径不再触碰空的 `NSApp`：`AppState` 由 SwiftUI 先于 `NSApplication` 构造，此前在测试宿主里会因强制解包 `NSApp` 直接 trap。
@@ -90,7 +90,7 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 - Instant zh/en switching (564 entries, ⌥⌘1 / ⌥⌘2); `check_strings.py --strict` gates duplicate keys, placeholder mismatches and missing translations before build.
 - Appearance: system / light / dark, applied immediately and remembered.
 - Sidebar rebuilt on the official Liquid Glass APIs (`GlassEffectContainer` + `glassEffect(.regular.tint().interactive())` + `glassEffectID`).
-- New icon: full-bleed colour wheel behind a flat blue glass cloud.
+- New icon: full-bleed colour wheel behind a flat blue glass cloud (lighter and slightly more transparent from 1.0.3).
 - Removed the upstream auto-update check and rewrote the help guide accordingly.
 - The dashboard's upload progress counted blocked (content duplicates that can never upload) and ignored assets in the denominator, so a finished library sat around 83%. It now measures the uploadable set and shows `uploaded / uploadable` under the bar.
 - The launch path no longer touches a nil `NSApp`: SwiftUI builds `AppState` before `NSApplication` exists, which used to trap in the test host.

@@ -11,6 +11,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="${1:-$ROOT/build/Build/Products/Release/ImmiCloud.app}"
+# Derived data no longer lives under $ROOT (it moved to a cache dir); allow the
+# caller to pass the bundle, and fall back to the in-repo path only if it exists.
+if [ ! -d "$APP" ] && [ $# -eq 0 ]; then
+    echo "No Release bundle at $APP — pass the .app path as the first argument." >&2
+    exit 1
+fi
 SRC="$ROOT/ImmiCloud/Assets.xcassets/AppIcon.appiconset"
 WORK="$(mktemp -d)/AppIcon.iconset"
 IDENTITY="ImmiCloud Local"
