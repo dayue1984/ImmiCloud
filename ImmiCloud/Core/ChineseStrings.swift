@@ -238,6 +238,7 @@ enum ChineseStrings {
         "How often auto-sync runs — also used for the scheduler countdown": "自动同步间隔，也用于倒计时",
         "Identifiers": "标识符",
         "Idle": "空闲",
+        "Waking Photos": "正在唤醒「照片」准备同步",
         "Ignored": "已忽略",
         "ImmiCloud": "ImmiCloud",
         "ImmiCloud Help": "ImmiCloud 使用指南",

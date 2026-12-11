@@ -4,6 +4,20 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 
 ---
 
+## 1.0.10 — 2026-12-11
+
+### 中文
+
+- **修复：开了「同步前唤醒照片」时，界面显示「空闲」+ 转圈，看起来像卡死。** 这一分钟是在等「照片」把 iCloud 上未下载的原件拉下来（默认 60 秒，可在设置里改），现在进度区直接写「正在唤醒「照片」准备同步」，不再叫「空闲」。
+- 唤醒时长与开关仍在「设置 → 同步」里，可随时关掉或调到 15/30 秒。
+
+### English
+
+- **Fixed: with "wake Photos before syncing" on, the status read "Idle" plus a spinner for a minute, which looks like a hang.** That minute is Photos downloading iCloud originals (60 s by default, adjustable). The progress line now says "Waking Photos" instead of "Idle".
+- The wake toggle and delay remain under Settings → Sync.
+
+---
+
 ## 1.0.9 — 2026-12-11
 
 ### 中文

@@ -129,6 +129,9 @@ final class SyncEngine {
 
         // --- Phase 0: Wake Photos (optional) ---
         if host.config.wakePhotosBeforeSync {
+            // Say what the wait is for: opening Photos for a minute is deliberate, but a spinner
+            // over the word "Idle" makes this look like the app has hung.
+            host.syncProgress.phase = .preparing
             await PhotosWaker.wakeAndWait(seconds: host.config.photosWakeDelay)
             if stopIfSuperseded() { return }
         }

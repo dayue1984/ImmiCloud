@@ -23,6 +23,7 @@ struct SyncProgress {
 
 enum SyncPhase: String {
     case idle = "Idle"
+    case preparing = "Waking Photos"
     case scanning = "Scanning Photos Library"
     case filtering = "Applying Filters"
     case fingerprinting = "Generating Fingerprints"
