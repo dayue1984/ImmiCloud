@@ -4,6 +4,20 @@ All notable changes to this project. Format loosely follows [Keep a Changelog](h
 
 ---
 
+## 1.0.8 — 2026-12-11
+
+### 中文
+
+- 启动约 12 秒后**静默检查一次更新**：不弹窗、不打断，结果只显示在「设置 → 关于」，同时写入日志。菜单栏应用不会因为你忘了点按钮就一直用旧版本。
+- 每个启动周期只检查一次；「检查更新」按钮随时可手动触发。
+
+### English
+
+- One **silent update check** about 12 seconds after launch: no alert, no interruption; the result appears under Settings → About and in the log. A menu-bar app should not stay on an old build only because nobody pressed a button.
+- At most once per launch; the button still checks on demand.
+
+---
+
 ## 1.0.7 — 2026-12-11
 
 ### 中文

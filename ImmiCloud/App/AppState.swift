@@ -169,6 +169,16 @@ final class AppState: SyncHost {
             let menuBar = MenuBarController(appState: self)
             menuBarController = menuBar
             menuBar.applyVisibility()
+
+            // One silent update check a few seconds after launch, so an available release is
+            // already visible when Settings is opened — and so a menu-bar-only app is not
+            // dependent on the user remembering to press a button. No alert, no popup: the
+            // result lands in Settings and in the log.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(12))
+                guard let self else { return }
+                await UpdateService.shared.checkForUpdates(userInitiated: false)
+            }
         }
     }
 
