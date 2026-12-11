@@ -15,6 +15,10 @@
   <a href="https://github.com/dayue1984/ImmiCloud/actions/workflows/ci.yml"><img src="https://github.com/dayue1984/ImmiCloud/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot-overview.png" alt="ImmiCloud 概览界面 / Overview screen" width="880">
+</p>
+
 ---
 
 <a id="中文"></a>
@@ -37,7 +41,7 @@ ImmiCloud 是一个 macOS 原生应用（SwiftUI + GRDB），把本机「照片�
 | **Dry Run 演练** | 只扫描、只记账、不上传，先看清会传多少再决定 |
 | **账本可迁移、可快照** | 账本与配置目录可自定义（可放同步盘，但同一时间只允许一台 Mac 运行）；支持手动快照与回滚 |
 | **可观察** | 概览看板、实时进度、逐条日志（落盘 2 MB 轮转）、与服务器逐项比对、冲突列表 |
-| **中英双语即时切换** | 564 条词表，菜单 ⌥⌘1 / ⌥⌘2 切换，无需重启 |
+| **中英双语即时切换** | 577 条词表，菜单 ⌥⌘1 / ⌥⌘2 切换，无需重启 |
 | **浅色 / 深色 / 跟随系统** | 点击立即生效并记忆 |
 | **凭据加密本地存储** | API 密钥存于 `credentials.enc`：AES-256-GCM，密钥由硬件 UUID + 用户名 + Bundle ID 经 HKDF-SHA256 派生；不写钥匙串、不落明文 |
 | **无遥测** | 只与你填写的 Immich 地址通信 |
@@ -159,7 +163,7 @@ It is built for the common case: years of photos live in iCloud Photos, Immich r
 | **Dry run** | Scan and record without uploading, so you can see the scope before committing |
 | **Portable, snapshot-able ledger** | Config and ledger directory can be customised (e.g. kept on a synced drive — one Mac at a time); manual snapshots and restore |
 | **Observable** | Dashboard, live progress, per-event log (rotating at 2 MB on disk), server diff view, conflict list |
-| **Instant zh/en switch** | 564-entry string table, ⌥⌘1 / ⌥⌘2, no restart needed |
+| **Instant zh/en switch** | 577-entry string table, ⌥⌘1 / ⌥⌘2, no restart needed |
 | **Light / dark / system** | Applied immediately and remembered |
 | **Encrypted credentials** | API key stored in `credentials.enc`: AES-256-GCM, key derived from hardware UUID + username + bundle ID via HKDF-SHA256. No Keychain, no plaintext |
 | **No telemetry** | It only talks to the Immich URL you enter |
