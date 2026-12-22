@@ -198,7 +198,11 @@ final class SyncEngine {
         // Close out failures whose asset no longer exists (deleted, or sitting in Recently
         // Deleted). They can never succeed, and left in the ledger they keep the dashboard's
         // "Failed" count up for ever with nothing the user could do about it.
-        await reconcileVanishedFailures()
+        // Only with full access: under "Limited" the fetch returns a subset, and every failure
+        // outside that subset would look deleted and be closed out wrongly.
+        if authStatus == .authorized {
+            await reconcileVanishedFailures()
+        }
 
         var skippedByFilter = 0
 

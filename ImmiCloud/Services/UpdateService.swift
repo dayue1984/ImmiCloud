@@ -399,6 +399,28 @@ final class UpdateService {
         guard fingerprint == pinnedCertificateSHA256 else {
             throw UpdateError.untrustedSigner
         }
+
+        // Knowing who signed it is not the same as knowing the bundle is the one they signed: the
+        // signing information is read from the signature blob, which survives someone editing the
+        // contents. Validate the code directory against a leaf-pinned requirement too.
+        let sha1 = Insecure.SHA1.hash(data: SecCertificateCopyData(leaf) as Data)
+            .map { String(format: "%02X", $0) }
+            .joined()
+        let requirementText = "identifier \"\(expectedBundleIdentifier)\" and certificate leaf = H\"\(sha1)\""
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess,
+              let requirement else {
+            throw UpdateError.untrustedSigner
+        }
+        let validity = SecStaticCodeCheckValidity(
+            staticCode,
+            [SecCSFlags(rawValue: kSecCSCheckAllArchitectures)],
+            requirement
+        )
+        guard validity == errSecSuccess else {
+            AppLogger.shared.error("Update bundle failed signature validation: \(validity)", category: "Update")
+            throw UpdateError.untrustedSigner
+        }
     }
 
     // MARK: - Swapping the bundle
