@@ -193,6 +193,11 @@ final class SyncEngine {
             return
         }
 
+        // Close out failures whose asset no longer exists (deleted, or sitting in Recently
+        // Deleted). They can never succeed, and left in the ledger they keep the dashboard's
+        // "Failed" count up for ever with nothing the user could do about it.
+        await reconcileVanishedFailures()
+
         var skippedByFilter = 0
 
         for phAsset in fetchResult.assets {
@@ -383,6 +388,33 @@ final class SyncEngine {
             )
         }
         return false
+    }
+
+    // MARK: - Failure Housekeeping
+
+    /// A failed row whose asset has left the library is not a failure any more — nothing will ever
+    /// retry it, because Photos will not hand it back. Close it out so the counts stay honest.
+    private func reconcileVanishedFailures() async {
+        do {
+            let failed = try await LedgerStore.shared.failedAssetIds()
+            guard !failed.isEmpty else { return }
+            let stillThere = await PhotoLibraryService.shared.existingIdentifiers(among: failed)
+            let gone = failed.filter { !stillThere.contains($0) }
+            guard !gone.isEmpty else { return }
+            let closed = try await LedgerStore.shared.ignoreFailedAssets(
+                ids: gone,
+                reason: "This item is no longer in the photo library"
+            )
+            AppLogger.shared.info(
+                "\(closed) failed assets are no longer in the library — marked as ignored",
+                category: "Sync"
+            )
+        } catch {
+            AppLogger.shared.warning(
+                "Could not reconcile failed assets: \(ErrorText.describe(error))",
+                category: "Sync"
+            )
+        }
     }
 
     // MARK: - Per-Asset Processing (throws for retry)

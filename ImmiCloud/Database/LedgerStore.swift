@@ -468,6 +468,79 @@ actor LedgerStore {
         }
     }
 
+    // MARK: - Failed Assets
+
+    /// Every row still marked failed, newest first. Small in practice — a handful of items, not
+    /// the whole ledger — so loading it eagerly for the failure list is fine.
+    func failedRecords() throws -> [LedgerRecord] {
+        try db().read { db in
+            try LedgerRecord
+                .filter(Column("status") == AssetStatus.failed.rawValue)
+                .order(Column("creationDate").desc)
+                .fetchAll(db)
+        }
+    }
+
+    /// Just the ids, for the reconciliation pass at sync start.
+    func failedAssetIds() throws -> [String] {
+        try db().read { db in
+            try String.fetchAll(db, sql: "SELECT localAssetId FROM ledger WHERE status = 'failed'")
+        }
+    }
+
+    /// Put failed rows back in the queue: status 'new', attempts zeroed, old error dropped.
+    /// Returns how many rows changed.
+    @discardableResult
+    func requeueFailedAssets(ids: [String]? = nil) throws -> Int {
+        try db().write { db in
+            let failed = AssetStatus.failed.rawValue
+            let sql = """
+                UPDATE ledger
+                   SET status = 'new', errorMessage = NULL, uploadAttemptCount = 0
+                 WHERE status = ?
+                """
+            if let ids {
+                guard !ids.isEmpty else { return 0 }
+                try db.execute(
+                    sql: sql + " AND localAssetId IN (" + Self.placeholders(count: ids.count) + ")",
+                    arguments: StatementArguments([failed] + ids)
+                )
+                return db.changesCount
+            }
+            try db.execute(sql: sql, arguments: [failed])
+            return db.changesCount
+        }
+    }
+
+    /// Stop retrying failed rows, keeping the reason so the failure list can explain itself.
+    @discardableResult
+    func ignoreFailedAssets(ids: [String]? = nil, reason: String? = nil) throws -> Int {
+        try db().write { db in
+            let failed = AssetStatus.failed.rawValue
+            let ignored = AssetStatus.ignored.rawValue
+            if let ids {
+                guard !ids.isEmpty else { return 0 }
+                try db.execute(
+                    sql: """
+                        UPDATE ledger SET status = ?, errorMessage = COALESCE(?, errorMessage)
+                         WHERE status = ? AND localAssetId IN (\(Self.placeholders(count: ids.count)))
+                        """,
+                    arguments: StatementArguments([ignored, reason, failed] + ids)
+                )
+                return db.changesCount
+            }
+            try db.execute(
+                sql: "UPDATE ledger SET status = ?, errorMessage = COALESCE(?, errorMessage) WHERE status = ?",
+                arguments: [ignored, reason, failed]
+            )
+            return db.changesCount
+        }
+    }
+
+    private static func placeholders(count: Int) -> String {
+        Array(repeating: "?", count: count).joined(separator: ",")
+    }
+
     // MARK: - Stats
 
     func stats() throws -> LedgerStats {

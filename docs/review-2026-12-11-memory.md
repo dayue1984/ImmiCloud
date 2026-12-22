@@ -1,6 +1,6 @@
 # 内存与长期运行问题审查（2026-12-11）
 
-审查范围：`~/Projects/ImmiCloud` 全部 Swift 源码（38 个文件、13,443 行），重点看内存增长、资源不释放、长期运行退化。
+审查范围：`/Volumes/ExtData/Nextcloud/Projects/ImmiCloud`（2026-12-13 前为 `~/Projects/ImmiCloud`）全部 Swift 源码（38 个文件、13,443 行），重点看内存增长、资源不释放、长期运行退化。
 方式：通读 App / Sync / Database / Services / Utilities 全部实现，UI 层按「无界集合、逐行任务、观察者、定时器」四类模式逐文件扫过。
 **未改动任何代码。**
 

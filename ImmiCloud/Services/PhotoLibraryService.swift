@@ -214,6 +214,29 @@ actor PhotoLibraryService {
         )
     }
 
+    /// Which of these identifiers the library still holds.
+    ///
+    /// Items in "Recently Deleted" are not returned, which is the point: a failed upload whose
+    /// asset has been trashed can never succeed, and the ledger would otherwise count it as failed
+    /// for ever. Batched because `fetchAssets(withLocalIdentifiers:)` takes an array but no
+    /// predicate.
+    func existingIdentifiers(among ids: [String]) async -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        var found: Set<String> = []
+        found.reserveCapacity(ids.count)
+        let batchSize = 500
+        var index = 0
+        while index < ids.count {
+            let batch = Array(ids[index..<min(index + batchSize, ids.count)])
+            let result = PHAsset.fetchAssets(withLocalIdentifiers: batch, options: nil)
+            result.enumerateObjects { asset, _, _ in
+                found.insert(asset.localIdentifier)
+            }
+            index += batchSize
+        }
+        return found
+    }
+
     // MARK: - Album Enumeration
 
     struct AlbumFetchResult {

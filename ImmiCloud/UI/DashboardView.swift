@@ -3,6 +3,7 @@ import SwiftUI
 struct DashboardView: View {
     @Environment(AppState.self) private var appState
     @State private var syncSummary: SyncSessionSummary?
+    @State private var showFailedAssets = false
 
     private var hasLedgerData: Bool {
         appState.ledgerStats.totalAssets > 0
@@ -11,6 +12,10 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
+                if appState.credentialsUnreadable {
+                    CredentialsAlertBanner { appState.selectedTab = .settings }
+                }
+
                 if appState.config.isDryRun {
                     DryRunBanner()
                 }
@@ -53,6 +58,10 @@ struct DashboardView: View {
         .task {
             await appState.refreshLedgerStats()
             await loadSyncSummary()
+        }
+        .sheet(isPresented: $showFailedAssets) {
+            FailedAssetsView()
+                .environment(appState)
         }
     }
 
@@ -100,13 +109,19 @@ struct DashboardView: View {
                 color: .purple
             )
             .help(T("Assets blocked from upload — duplicate content fingerprint exists under a different ID"))
-            StatCard(
-                title: "Failed",
-                value: "\(appState.ledgerStats.failedCount)",
-                icon: "exclamationmark.triangle.fill",
-                color: .red
-            )
-            .help(T("Assets that failed to upload — will be retried on next sync if auto-retry is enabled"))
+            // Clickable: a count with no way to act on it was the whole problem.
+            Button {
+                showFailedAssets = true
+            } label: {
+                StatCard(
+                    title: "Failed",
+                    value: "\(appState.ledgerStats.failedCount)",
+                    icon: "exclamationmark.triangle.fill",
+                    color: .red
+                )
+            }
+            .buttonStyle(.plain)
+            .help(T("Assets that failed to upload — click to see them, retry them, or stop retrying"))
             StatCard(
                 title: "Ignored",
                 value: "\(appState.ledgerStats.ignoredCount)",

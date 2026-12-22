@@ -19,6 +19,11 @@ final class AppState: SyncHost {
         }
     }
     var apiKey: String = ""
+    /// True when credentials.enc exists but would not open. The wrapping key comes from this Mac's
+    /// hardware UUID, so a file carried over from another machine can never be read — the user has
+    /// to enter the API key again. Surfaced as a banner, not just a log line: silently skipping
+    /// every scheduled sync for days is not acceptable.
+    var credentialsUnreadable = false
     var hasValidCredentials: Bool {
         !serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -42,6 +47,8 @@ final class AppState: SyncHost {
 
     // MARK: - Ledger Stats
     var ledgerStats = LedgerStats()
+    /// Rows the sync could not upload, newest first — what the "Failed" tile opens.
+    var failedRecords: [LedgerRecord] = []
 
     // MARK: - Photos Library
     var photosAuthorization: PHAuthorizationStatus = .notDetermined
@@ -98,6 +105,9 @@ final class AppState: SyncHost {
             if !stored.apiKey.isEmpty { self.apiKey = stored.apiKey }
             if !stored.serverURL.isEmpty { self.serverURL = stored.serverURL }
             AppLogger.shared.info("Credentials loaded from encrypted local storage", category: "Credentials")
+        } else if CredentialStore.shared.fileExists {
+            // The file is there but did not open — see `credentialsUnreadable`.
+            self.credentialsUnreadable = true
         } else if !UserDefaults.standard.bool(forKey: Self.keychainMigrationKey) {
             // One-time migration from the legacy Keychain item (best effort; if the
             // user dismisses the prompt the key can simply be re-entered in Settings).
@@ -228,6 +238,44 @@ final class AppState: SyncHost {
             self.ledgerStats = stats
         } catch {
             AppLogger.shared.error("Failed to load ledger stats: \(ErrorText.describe(error))", category: "Ledger")
+        }
+    }
+
+    // MARK: - Failed Assets
+
+    func loadFailedRecords() async {
+        do {
+            failedRecords = try await LedgerStore.shared.failedRecords()
+        } catch {
+            AppLogger.shared.error("Failed to load failed assets: \(ErrorText.describe(error))", category: "Ledger")
+        }
+    }
+
+    /// Re-queue every failed asset and start a sync straight away — the server may simply have been
+    /// down when they were first tried.
+    func retryFailedAssets() async {
+        do {
+            let count = try await LedgerStore.shared.requeueFailedAssets()
+            guard count > 0 else { return }
+            AppLogger.shared.info("\(count) failed assets re-queued for upload", category: "Ledger")
+            await loadFailedRecords()
+            await refreshLedgerStats()
+            await runSync()
+        } catch {
+            AppLogger.shared.error("Failed to re-queue failed assets: \(ErrorText.describe(error))", category: "Ledger")
+        }
+    }
+
+    /// Stop retrying them: they stay in the ledger, counted as ignored.
+    func ignoreFailedAssets() async {
+        do {
+            let count = try await LedgerStore.shared.ignoreFailedAssets(reason: "Ignored from the failed-uploads list")
+            guard count > 0 else { return }
+            AppLogger.shared.info("\(count) failed assets marked as ignored", category: "Ledger")
+            await loadFailedRecords()
+            await refreshLedgerStats()
+        } catch {
+            AppLogger.shared.error("Failed to ignore failed assets: \(ErrorText.describe(error))", category: "Ledger")
         }
     }
 
