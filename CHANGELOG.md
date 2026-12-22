@@ -18,31 +18,65 @@ under "Unreleased" and is written into the next version in one pass.
 
 ---
 
-## 未发布 / Unreleased
+## 1.0.13 — 2026-12-22
 
 ### 中文
 
-- **凭据密钥改为「独立密钥文件 + 本机绑定」**：钥匙串方案实测不可用——自签名 app 的钥匙串条目绑定代码签名，每次重新构建都会弹出「想要访问钥匙串」并**卡住启动**（这次升级时就卡住了）。现在改为 32 字节随机密钥放在 `credentials.key`（0600），与本机硬件标识一起派生 AES-256-GCM 的密钥并绑定应用标识。单拿 `credentials.enc` 无法解密，两个文件一起拷到别的 Mac 也解不开；代价是同一用户下运行的其他进程仍可读到两个文件（要彻底解决需要 Developer ID 签名 + 钥匙串访问组）。
-- **服务器核对会记冲突了**：核对发现校验和不符时写入一条冲突记录（同一素材同一类型未解决的只记一条，重复核对不会堆积），可以在「冲突」页逐条处理。
-- **批量删除服务器素材加了护栏**：一次最多删除服务器素材总数的 5%（至少允许 25 项），超出直接拒绝并说明缘由——账本被重置后「孤儿」就是整个服务器。
-- **凭据加密换到钥匙串**：包装密钥改为随机生成、存在登录钥匙串里的 32 字节密钥，文件用 AES-GCM 加密并绑定应用标识；旧格式文件首次加载时自动迁移（实测 v1 → v2 成功）。文件从创建起就是 0600，不再有「先写成 0644 再 chmod」的窗口。
-- **选择性同步接上了**：设置里新增「同步范围」三选一（按筛选条件 / 只同步选中的 / 选中 + 筛选条件）。只同步选中的时候不再先枚举整个图库，直接按选中的标识取素材；「选中 + 筛选」会把落在筛选条件之外但被你选中的素材一并同步。选择性同步页会明确显示「选择已生效 / 同步尚未使用」，并提供一键切换。
-- **冲突解决真的执行了**：「从服务器删除」「重新上传（替换服务器版本）」「两个都保留」现在分别调用服务器接口和账本操作，失败时不关闭弹窗、如实报错。
-- **其余按复核清单优化**：停止同步时把最后一批检查点落盘；非续跑启动会清掉上一次（含 dry-run）的检查点；用户停止的同步在历史里记为「已取消」而不是失败；大文件上传的资源超时按体积计算，500 MB 以上超时不再在同一轮重试；同一素材失败 5 次后不再自动重试（手动「全部重试」会清零重来）；切换语言后菜单命令立即跟着变；服务器填明文 HTTP 时在设置里提示 API Key 会明文传输。
-- **复核修掉的一批逻辑漏洞**：取消同步不再立即用本进程重跑一遍；素材取不到数据不再被当成成功并写进检查点；取消中的上传不再记成失败；从服务器删除前必须确认；同步运行中禁止重置账本、恢复快照、导入账本；快照先校验再替换、写到临时文件再改名；更新检查按版本号挑最高版本而不是按发布时间，预发布与日期 tag 不再被当成正式版；上传的 `deviceAssetId` 改用照片唯一标识而不是文件名（同名照片曾互相顶掉）；「忽略/已阻塞」的记录不再被后到的上传或失败覆盖；worker 的 stderr 始终被读取（否则管道写满会死锁）；SQLite 加 5 秒忙等；上传收尾阶段收到字节也算进度，不再误判停滞并整份重传；服务器地址不带 `https://` 也能识别；凭据保存与重置账本不再谎报成功。
-- **上传失败有地方处理了**：概览页「失败」卡片可以点开，列出每一条的失败原因和已尝试次数，提供「全部重试」（重新排队并立即开始同步）和「全部忽略」。同步开始时还会自动核对：素材如果已经不在照片库里（删除或在「最近删除」），直接结清为忽略，不再让失败数永远挂着。
-- **服务器凭据读不出来会明说**：凭据的加密密钥绑定本机硬件 UUID，换电脑后旧的 `credentials.enc` 无法解密。以前只写一行日志，然后每 6 小时静默跳过同步；现在概览页顶部有红色横幅和「打开设置」按钮。
-- **内存**：服务器核对只读三列，不再把 2.9 万行完整记录读进内存（约 15 MB）；历史列表保留 2,000 行窗口；服务器差异页改成懒加载并只渲染前 500 行；选择性同步的筛选结果缓存（原来每次界面刷新都重筛 2.9 万张）；预览页离开即释放素材列表；缩略图缓存上限 600 张/48 MB → 200 张/16 MB；日志页改成轮询，不再为每条日志新建任务；缩略图请求随行一起取消。
-- **上传**：照片改为落临时文件后流式上传，内存里不再同时留三份同样的字节；上传体拼好后立即删除源文件，4 GB 视频不再同时占两份磁盘；每次同步开始清扫上次中断留下的临时文件。
-- **快照**：恢复前自动做的那份安全副本不再会被每小时清理删掉。
+**失败的上传终于有个去处。** 概览页「失败」卡片可以点开：逐条列出失败原因与已尝试次数，提供「全部重试」（重新排队并立即开始同步）和「全部忽略」。同步开始时还会自动核对——素材如果已经不在照片库里（删除或在「最近删除」），结清为忽略，不再让失败数永远挂着。
+
+**逻辑复核，修掉一批会导致数据错乱的问题：**
+
+- 取消同步不再立刻用本进程重跑一遍（原来「取消」反而会启动一次全量同步）。
+- 素材取不到数据不再被当成「处理成功」写进检查点——那会让这张照片在续跑时被永久跳过。
+- 取消中的上传不再记成失败（有时服务器其实已经收下了字节，下一轮会重复上传）。
+- 上传的 `deviceAssetId` 改用照片唯一标识而不是文件名：两个 `IMG_0001.JPG` 曾互相顶掉，第二张永远传不上去。
+- 「忽略 / 已阻塞」的记录不再被后到的上传或失败覆盖。
+- 从服务器删除前必须确认；同步运行中禁止重置账本、恢复快照、导入账本（worker 有自己的一条数据库连接，换文件会让它写进已删除的 inode）。
+- 快照先校验再替换，并写到临时文件再改名——恢复失败不再毁掉现有账本。
+- 同素材失败 5 次后不再每轮自动重下；「全部重试」会清零重来。
+- 更新检查按版本号挑最高版本而不是按发布时间；预发布与日期 tag 不再被当成正式版；安装包除了验签名者，还校验内容封印。
+- worker 的 stderr 始终被读取（否则管道写满会死锁成「永远在同步」）；SQLite 加 5 秒忙等；服务器地址不带 `https://` 也能识别；凭据保存与重置账本不再谎报成功。
+
+**凭据与隐私：**
+
+- 凭据密钥改为「独立密钥文件 + 本机绑定」：32 字节随机密钥在 `credentials.key`（0600），与本机硬件标识一起派生 AES-256-GCM 密钥。单拿 `credentials.enc` 解不开，两个文件一起拷到别的 Mac 也解不开。
+- 读不出凭据时概览页顶部有红色横幅，不再只是日志里一行、然后每 6 小时静默跳过同步。
+- 服务器填明文 HTTP 时，设置里提示 API Key 会明文传输。
+
+**同步范围接上了：** 设置里新增「同步范围」三选一（按筛选条件 / 只同步选中的 / 选中 + 筛选条件）。「只同步选中的」不再先枚举整个图库，直接按选中标识取素材；选择性同步页会显示「选择已生效 / 同步尚未使用」。
+
+**服务器核对：** 发现校验和不符会写入冲突记录（去重），可在「冲突」页逐条处理——从服务器删除、重新上传、两个都保留都是真实执行。批量删除服务器素材加了护栏：一次最多删除服务器素材总数 5%（至少 25 项）。
+
+**内存与磁盘：** 核对只读三列而不是 2.9 万行完整记录；历史列表保留 2,000 行窗口；差异页懒加载并限量 500 行；选择性同步筛选结果缓存；预览页离开即释放；缩略图缓存 600 张/48 MB → 200 张/16 MB；日志页改为轮询。照片上传改为落临时文件流式上传（不再同时留三份字节），上传体拼好后立即删源文件（4 GB 视频不再占两份磁盘），每次同步清扫上次中断留下的临时文件。
 
 ### English
 
-- **Failed uploads are now actionable**: the dashboard's Failed tile opens a list with the reason and attempt count for each item, with Retry All (re-queue and sync now) and Ignore All. At the start of every sync, failures whose asset has left the library are closed out as ignored with that reason.
-- **Unreadable credentials say so**: the wrapping key is derived from this Mac's hardware UUID, so a `credentials.enc` from another machine cannot be decrypted. That used to be a log line and six-hourly silent skips; it is now a banner with a button to Settings.
-- **Memory**: reconciliation reads three columns instead of 29k full records (~15 MB); the history list keeps a 2,000-row window; server-diff rows are lazy and capped at 500; the selective-sync filter is memoised; the preview tab releases its asset list on leave; thumbnail cache 600/48 MB → 200/16 MB; the logs view polls instead of creating a task per line; thumbnail requests cancel with their row.
-- **Uploads**: photos are materialised to a temp file and streamed, so the same bytes are no longer held three times in memory; the source file is removed as soon as the body is built, so a 4 GB video no longer occupies two copies of disk; stale temp files are swept at the start of each run.
-- **Snapshots**: the pre-restore safety copy is no longer eligible for the hourly prune.
+**Failed uploads are finally actionable.** The dashboard's Failed tile opens a list: reason and attempt count per item, with Retry All (re-queue and sync now) and Ignore All. At the start of every sync, failures whose asset has left the library (deleted, or in Recently Deleted) are closed out as ignored instead of sitting there for ever.
+
+**A logic review fixed a batch of ways this could corrupt data:**
+
+- Cancel no longer restarts the whole sync in-process (it used to: the killed worker looked like a crash).
+- An asset that Photos will not hand over is no longer recorded as "settled" — that put it in the checkpoint, where a resume skipped it for ever.
+- An upload cancelled by Stop is no longer recorded as a failure, sometimes for bytes the server already had.
+- `deviceAssetId` is the Photos identifier, not the file name: two `IMG_0001.JPG` used to collide and the second photo was never uploaded.
+- Ignored and blocked rows can no longer be overwritten by a late upload or failure.
+- Server deletes ask first; reset/restore/import refuse to run while a sync is writing (the worker has its own database connection, and swapping files under it made every upload unrecorded).
+- Snapshots are validated before the live ledger is touched, and written to a temp name first.
+- An asset that failed five times is left alone until you ask; Retry All resets the count.
+- Update checks pick the highest version rather than the most recently published, ignore pre-release and date tags, and validate the bundle's signature seal rather than only its signer.
+- The worker's stderr is drained (a full pipe deadlocked the app), SQLite has a busy timeout, plain LAN hosts work without `https://`, and saving credentials or resetting the ledger no longer claims success blindly.
+
+**Credentials and privacy:**
+
+- The wrapping key is now a random 32-byte secret in `credentials.key` (0600), combined with the machine-bound material. `credentials.enc` alone cannot be opened, and the pair cannot be opened on another Mac.
+- Unreadable credentials raise a banner on the dashboard instead of a log line and six-hourly silent skips.
+- A plain-HTTP server address warns that the API key travels unencrypted.
+
+**Sync scope is connected:** Settings has a What to Sync picker (everything that passes the filters / only the assets I selected / my selection plus everything that passes the filters). Selective mode fetches only the selected identifiers, and the Selective Sync screen says whether the selection is in effect.
+
+**Server reconciliation:** a checksum mismatch now writes a conflict record (deduplicated) that can be resolved from the Conflicts screen — delete from server, re-upload, or keep both are real actions. Bulk server deletes are refused above 5% of the library (minimum 25).
+
+**Memory and disk:** reconciliation reads three columns instead of 29k full records; history keeps a 2,000-row window; the diff list is lazy and capped; the selective-sync filter is memoised; the preview tab releases its list on leave; thumbnail cache 600/48 MB → 200/16 MB; the logs view polls. Photos upload from a temp file (no three copies of the same bytes), the source is removed once the body is built (a 4 GB video no longer occupies two copies), and stale temp files are swept at the start of each run.
 
 ---
 
