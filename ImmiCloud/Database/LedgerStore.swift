@@ -57,6 +57,10 @@ actor LedgerStore {
 
     private func openDatabase(path: String) throws {
         var config = Configuration()
+        // The app and the sync worker are two processes on one file. GRDB's default is to fail
+        // immediately with SQLITE_BUSY; a failed post-upload write means the asset is uploaded but
+        // unrecorded, and the next run uploads it again.
+        config.busyMode = .timeout(5)
         config.prepareDatabase { db in
             // Enable WAL mode for better concurrent read/write performance
             try db.execute(sql: "PRAGMA journal_mode = WAL")
@@ -149,6 +153,15 @@ actor LedgerStore {
                 return
             }
 
+            // The user may have said "Never Upload" while this asset was already queued for
+            // upload (the settled set is a scan-time snapshot). Their choice wins.
+            if let existing = try LedgerRecord
+                .filter(Column("localAssetId") == localAssetId)
+                .fetchOne(db),
+               existing.status == AssetStatus.ignored.rawValue {
+                return
+            }
+
             // idx_ledger_fingerprint is UNIQUE over every non-NULL fingerprint, not only
             // over uploaded rows. A failed/blocked row from an earlier attempt can own
             // this value; inserting anyway would throw, and ON CONFLICT would rewrite
@@ -207,11 +220,14 @@ actor LedgerStore {
     /// Record a failed upload attempt.
     func recordFailure(localAssetId: String, fingerprint: String?, creationDate: Date?, mediaType: MediaType, error: String) throws {
         try db().write { db in
-            // Don't overwrite an "uploaded" record with a failure
+            // Don't overwrite a settled record with a failure. `ignored` covers an explicit
+            // "Never Upload" and the failed-asset reconciler's "no longer in the library".
             if let existing = try LedgerRecord
                 .filter(Column("localAssetId") == localAssetId)
                 .fetchOne(db),
-               existing.status == AssetStatus.uploaded.rawValue {
+               existing.status == AssetStatus.uploaded.rawValue
+                || existing.status == AssetStatus.ignored.rawValue
+                || existing.status == AssetStatus.blocked.rawValue {
                 return
             }
 
@@ -259,7 +275,8 @@ actor LedgerStore {
             if let existing = try LedgerRecord
                 .filter(Column("localAssetId") == localAssetId)
                 .fetchOne(db) {
-                if existing.status == AssetStatus.uploaded.rawValue { return }
+                if existing.status == AssetStatus.uploaded.rawValue
+                    || existing.status == AssetStatus.ignored.rawValue { return }
                 var updated = existing
                 updated.status = AssetStatus.blocked.rawValue
                 updated.immichAssetId = updated.immichAssetId ?? matchingAssetId
@@ -441,7 +458,7 @@ actor LedgerStore {
         try db().read { db in
             let count = try LedgerRecord
                 .filter(Column("localAssetId") == localAssetId)
-                .filter(sql: "status IN ('ignored', 'uploaded')")
+                .filter(sql: "status IN ('ignored', 'uploaded', 'blocked')")
                 .fetchCount(db)
             return count > 0
         }
@@ -628,14 +645,20 @@ actor LedgerStore {
     /// INTO` runs inside the database queue, so no writer can be mid-transaction, and the
     /// result is a compacted single file.
     func writeSnapshot(to destinationURL: URL) throws {
-        let path = destinationURL.path
-        // `write {}` wraps the block in a transaction, and SQLite refuses to VACUUM inside
-        // one ("cannot VACUUM from within a transaction"). `writeWithoutTransaction` keeps
-        // the exclusive access GRDB provides without opening a transaction.
+        // Write beside the destination and move once it is complete: a crash or a full disk
+        // during VACUUM used to leave a truncated file under the final name, which the snapshot
+        // list then offered as a restore point.
+        let temporaryURL = destinationURL.appendingPathExtension("tmp")
+        let temporaryPath = temporaryURL.path
         try db().writeWithoutTransaction { db in
-            try? FileManager.default.removeItem(atPath: path)
-            try db.execute(sql: "VACUUM INTO ?", arguments: [path])
+            try? FileManager.default.removeItem(atPath: temporaryPath)
+            // `write {}` wraps the block in a transaction and SQLite refuses to VACUUM inside one;
+            // `writeWithoutTransaction` keeps GRDB's exclusive access without opening one.
+            try db.execute(sql: "VACUUM INTO ?", arguments: [temporaryPath])
         }
+        let fm = FileManager.default
+        try? fm.removeItem(at: destinationURL)
+        try fm.moveItem(at: temporaryURL, to: destinationURL)
     }
 
     // MARK: - WAL Checkpoint

@@ -340,7 +340,8 @@ final class SyncEngine {
     @discardableResult
     func processAssetWithRetry(_ phAsset: PHAsset, client: ImmichClient, isDryRun: Bool) async -> Bool {
         let retryEnabled = host.config.retryEnabled
-        let maxRetries = host.config.maxRetries
+        // Comes from config.json with no validation; a negative value makes 0...maxRetries trap.
+        let maxRetries = max(0, min(host.config.maxRetries, 10))
         let policy = RetryPolicy(maxRetries: maxRetries)
 
         // Pre-resolve filename once so retry logs are human-readable
@@ -381,6 +382,10 @@ final class SyncEngine {
                 }
             }
         }
+
+        // A cancelled run is not a failure: the upload was stopped on purpose, and writing a
+        // failed row (sometimes for bytes the server already had) is worse than writing nothing.
+        guard isCurrentRun else { return false }
 
         // All retries exhausted — record final failure
         if let error = lastError {
@@ -451,12 +456,10 @@ final class SyncEngine {
         let materializeElapsed = Date().timeIntervalSince(materializeStart)
 
         guard let materialized else {
+            // Throwing rather than recording-and-returning: a `return` was read as "settled" by
+            // the caller, which then wrote the asset into the checkpoint and skipped it on resume.
             AppLogger.shared.warning("Could not materialize \(filename)", category: "Sync")
-            await recordFailure(
-                localId: localId, fingerprint: nil, date: phAsset.creationDate,
-                mediaType: mediaType, error: "Could not materialize asset data", isDryRun: isDryRun
-            )
-            return
+            throw AppError.assetDataUnavailable("Photos returned no data for \(filename)")
         }
         // Videos live in a temp file owned by this scope.
         defer { materialized.cleanup() }
@@ -521,14 +524,16 @@ final class SyncEngine {
                     fileURL: fileURL,
                     fileName: materialized.filename,
                     creationDate: phAsset.creationDate,
-                    mediaType: mediaType
+                    mediaType: mediaType,
+                    deviceAssetId: localId
                 )
             } else {
                 response = try await client.uploadAsset(
                     data: materialized.data ?? Data(),
                     fileName: materialized.filename,
                     creationDate: phAsset.creationDate,
-                    mediaType: mediaType
+                    mediaType: mediaType,
+                    deviceAssetId: localId
                 )
             }
 

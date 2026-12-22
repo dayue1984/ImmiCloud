@@ -17,6 +17,7 @@ enum AppError: LocalizedError {
     case snapshotRestoreFailed(String)
     case uploadStalled(String)
     case materializationTimeout(String)
+    case assetDataUnavailable(String)
 
     var errorDescription: String? {
         switch self {
@@ -52,6 +53,8 @@ enum AppError: LocalizedError {
             return T("Upload stalled:") + " \(detail)"
         case .materializationTimeout(let detail):
             return T("Asset download timed out:") + " \(detail)"
+        case .assetDataUnavailable(let detail):
+            return T("Photos could not provide this asset:") + " \(detail)"
         }
     }
 }

@@ -183,11 +183,25 @@ final class UpdateService {
     /// The feed is not pruned when a release is deleted, so the newest entry can point at a version
     /// that no longer exists anywhere. Only a tag whose asset actually answers gets used.
     private func latestTagWithAsset() async throws -> String? {
-        for tag in try await tagsFromFeed() {
+        // Highest version wins, not the most recently published entry: a backport or a repaired
+        // older release would otherwise become "latest" and hide the real new one for ever. The
+        // feed also carries pre-releases and hand-made tags, which are not updates.
+        let tags = try await tagsFromFeed()
+            .filter { Self.isReleaseTag($0) }
+            .sorted { Self.isNewer($0, than: $1) }
+        for tag in tags {
             let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
             if await assetSize(tag: tag, version: version) != nil { return tag }
         }
         return nil
+    }
+
+    /// A tag that names a plain version — `v1.0.12`, `1.2.0`. Pre-release suffixes
+    /// (`1.2.0-rc1`), date-style tags and anything else the app cannot order are rejected.
+    nonisolated static func isReleaseTag(_ tag: String) -> Bool {
+        let trimmed = (tag.hasPrefix("v") || tag.hasPrefix("V")) ? String(tag.dropFirst()) : tag
+        guard let first = trimmed.first, first.isNumber else { return false }
+        return trimmed.allSatisfy { $0.isNumber || $0 == "." }
     }
 
     private func tagsFromFeed() async throws -> [String] {

@@ -24,6 +24,17 @@ enum SyncWorkerClient {
         for process in processes where process.isRunning {
             process.terminate()
         }
+        // SIGTERM is enough for this worker, but do not leave a live registry entry behind:
+        // wait briefly, then insist.
+        for process in processes where process.isRunning {
+            let deadline = Date().addingTimeInterval(3)
+            while process.isRunning, Date() < deadline {
+                usleep(50_000)
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
     }
 
     static var isRunning: Bool {
@@ -57,6 +68,13 @@ enum SyncWorkerClient {
 
         running.append(process)
 
+        // Drain stderr for the whole run. Nothing used to read it until the child had exited, so a
+        // chatty child (Foundation/PhotoKit NSLog output, a runtime warning cascade) could fill the
+        // 64 KB pipe and block in write(2) — the app then waited for ever on a sync that could
+        // never finish.
+        let errorCollector = StderrCollector(handle: errors.fileHandleForReading)
+        errorCollector.start()
+
         var result: Result?
         var failure: String?
 
@@ -89,7 +107,7 @@ enum SyncWorkerClient {
         await waitForExit(process)
         running.removeAll { $0 === process }
 
-        let stderrText = readAll(errors.fileHandleForReading)
+        let stderrText = errorCollector.stop()
         if let failure {
             return .failed(failure)
         }
@@ -138,14 +156,61 @@ enum SyncWorkerClient {
     private static func waitForExit(_ process: Process) async {
         if !process.isRunning { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            // Set the handler before the final isRunning check: a child that exits between the
+            // two used to leave the continuation suspended for ever.
             process.terminationHandler = { _ in
+                continuation.resume()
+            }
+            if !process.isRunning {
+                process.terminationHandler = nil
                 continuation.resume()
             }
         }
     }
 
-    private static func readAll(_ handle: FileHandle) -> String {
-        let data = (try? handle.readToEnd()) ?? Data()
+}
+
+/// Drains a child's stderr on a background queue, keeping a short tail for error reporting.
+///
+/// A pipe nobody reads fills at ~64 KB and then blocks the writer; for a long-lived sync worker
+/// that is a deadlock, not a log problem.
+private final class StderrCollector: @unchecked Sendable {
+    private let handle: FileHandle
+    private let tail = NSMutableData()
+    private let lock = NSLock()
+    private var stopped = false
+    private let limit = 8_192
+
+    init(handle: FileHandle) {
+        self.handle = handle
+    }
+
+    func start() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            while true {
+                let chunk = (try? self.handle.read(upToCount: 4_096)) ?? nil
+                guard let chunk, !chunk.isEmpty else { break }
+                self.append(chunk)
+            }
+        }
+    }
+
+    private func append(_ chunk: Data) {
+        lock.lock()
+        tail.append(chunk)
+        if tail.length > limit {
+            tail.replaceBytes(in: NSRange(location: 0, length: tail.length - limit), withBytes: nil, length: 0)
+        }
+        lock.unlock()
+    }
+
+    /// Stops accepting new bytes and returns the tail as text.
+    func stop() -> String {
+        lock.lock()
+        stopped = true
+        let data = Data(referencing: tail)
+        lock.unlock()
         return String(data: data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }

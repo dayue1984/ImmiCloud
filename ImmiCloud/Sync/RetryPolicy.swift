@@ -47,6 +47,9 @@ struct RetryPolicy {
             case .materializationTimeout:
                 // iCloud download timeouts may succeed on retry
                 return true
+            case .assetDataUnavailable:
+                // Photos answered and had nothing: retrying the same asset changes nothing.
+                return false
             default:
                 return false
             }

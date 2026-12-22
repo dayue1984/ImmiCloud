@@ -625,18 +625,20 @@ struct SettingsView: View {
             }
 
             if response == .alertFirstButtonReturn {
-                // Copy database to new location
-                do {
-                    // Checkpoint WAL first
-                    Task {
-                        try await LedgerStore.shared.checkpoint()
+                // Copy database to new location. `writeSnapshot` is the only safe copy here:
+                // VACUUM INTO inside the queue captures the WAL, whereas a plain file copy raced
+                // the (fire-and-forget) checkpoint and silently lost the newest uploads.
+                Task {
+                    do {
+                        try await LedgerStore.shared.writeSnapshot(to: newDBPath)
+                        AppLogger.shared.info("Database copied to \(url.path)", category: "Config")
+                        appState.config.customDatabasePath = url.path
+                        showRestartRequiredAlert = true
+                    } catch {
+                        statusMessage = T("Failed to copy database:") + " \(ErrorText.describe(error))"
                     }
-                    try FileManager.default.copyItem(at: currentDBPath, to: newDBPath)
-                    AppLogger.shared.info("Database copied to \(url.path)", category: "Config")
-                } catch {
-                    statusMessage = "Failed to copy database: \(ErrorText.describe(error))"
-                    return
                 }
+                return
             }
         }
 
@@ -716,6 +718,9 @@ struct SettingsView: View {
                         Label(T("Reset Ledger"), systemImage: "trash")
                     }
                     .buttonStyle(.bordered)
+                    // The sync worker holds its own connection to this database; deleting the rows
+                    // under it leaves uploads unrecorded and re-uploaded next time.
+                    .disabled(appState.isSyncing)
                     .help(T("Permanently delete all upload history — assets will be re-uploaded on next sync"))
                 }
 
@@ -733,8 +738,8 @@ struct SettingsView: View {
             Button(T("Cancel"), role: .cancel) {}
             Button(T("Reset"), role: .destructive) {
                 Task {
-                    await appState.resetLedger()
-                    statusMessage = "Ledger has been reset."
+                    let ok = await appState.resetLedger()
+                    statusMessage = ok ? T("Ledger has been reset.") : T("Could not reset the ledger — see the log.")
                 }
             }
         } message: {
@@ -911,10 +916,12 @@ struct SettingsView: View {
     private func saveCredentials() {
         appState.serverURL = editingServerURL
         Task {
-            await appState.saveAPIKey(editingAPIKey)
+            // Report the write's own result: this used to log "saved" before the write ran, so a
+            // failed write looked exactly like a successful one.
+            let saved = await appState.saveAPIKey(editingAPIKey)
+            statusMessage = saved ? T("Credentials saved.") : T("Could not save the API key — see the log.")
+            if saved { hasUnsavedCredentials = false }
         }
-        hasUnsavedCredentials = false
-        AppLogger.shared.info("Server credentials saved (URL: \(editingServerURL))", category: "Config")
     }
 
     private func exportBackup() {

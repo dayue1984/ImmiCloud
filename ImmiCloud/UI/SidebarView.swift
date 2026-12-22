@@ -106,7 +106,7 @@ struct SidebarView: View {
     private func badge(for tab: SidebarTab) -> Int {
         switch tab {
         case .history:
-            return appState.ledgerStats.failedCount
+            return 0
         case .selectiveSync:
             return appState.selectedAssetCount
         case .conflicts:

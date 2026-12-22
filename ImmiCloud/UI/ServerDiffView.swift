@@ -4,6 +4,7 @@ struct ServerDiffView: View {
     /// Rows rendered at once. A reset ledger can leave every server asset orphaned (~29k rows);
     /// building that many view nodes at once stalled the window for seconds.
     private let rowLimit = 500
+    @State private var showingDeleteConfirm = false
 
     @Environment(AppState.self) private var appState
     @State private var result: ReconciliationEngine.ReconciliationResult?
@@ -37,6 +38,17 @@ struct ServerDiffView: View {
             } else {
                 emptyState
             }
+        }
+        // Deleting from the server is not undoable, and after a ledger reset "orphaned" is every
+        // asset on the server. Ask first, with the count in the question.
+        .alert(String(format: T("Delete %d assets from the Immich server?"), selectedOrphanIds.count),
+               isPresented: $showingDeleteConfirm) {
+            Button(T("Cancel"), role: .cancel) {}
+            Button(String(format: T("Delete %d from Server"), selectedOrphanIds.count), role: .destructive) {
+                Task { await deleteSelectedOrphans() }
+            }
+        } message: {
+            Text(T("The files are removed from Immich permanently. This cannot be undone."))
         }
     }
 
@@ -202,7 +214,7 @@ struct ServerDiffView: View {
 
                     if !selectedOrphanIds.isEmpty {
                         Button(String(format: T("Delete Selected (%d)"), selectedOrphanIds.count)) {
-                            Task { await deleteSelectedOrphans() }
+                            showingDeleteConfirm = true
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)

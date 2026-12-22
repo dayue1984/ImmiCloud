@@ -16,13 +16,23 @@ import Foundation
 private final class UploadTaskBox: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionUploadTask?
+    private var cancelled = false
 
     func set(_ task: URLSessionUploadTask) {
-        lock.lock(); self.task = task; lock.unlock()
+        lock.lock()
+        self.task = task
+        let alreadyCancelled = cancelled
+        lock.unlock()
+        // The awaiting task can be cancelled before we get here; without this the upload starts
+        // anyway and the awaiter blocks until the 3600 s resource timeout.
+        if alreadyCancelled { task.cancel() }
     }
 
     func cancel() {
-        lock.lock(); let task = self.task; lock.unlock()
+        lock.lock()
+        cancelled = true
+        let task = self.task
+        lock.unlock()
         task?.cancel()
     }
 }
@@ -142,7 +152,15 @@ private final class UploadProgressDelegate: NSObject, URLSessionDataDelegate, UR
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         stateLock.lock()
+        // Any byte from the server counts as progress. Only body uploads used to refresh this,
+        // so a server that spends a minute hashing a big video was declared stalled, cancelled,
+        // and the whole file was uploaded again.
+        lastProgressTime = Date()
         receivedData.append(data)
+        if receivedData.count > 1_048_576 {
+            // A reverse proxy answering with a stack trace is not worth unbounded memory.
+            receivedData.removeFirst(receivedData.count - 1_048_576)
+        }
         stateLock.unlock()
     }
 
@@ -242,7 +260,8 @@ actor ImmichClient {
         data: Data,
         fileName: String,
         creationDate: Date?,
-        mediaType: MediaType
+        mediaType: MediaType,
+        deviceAssetId: String? = nil
     ) async throws -> ImmichUploadResponse {
         let url = try buildURL(path: "/api/assets")
         let boundary = "ImmiCloud-\(UUID().uuidString)"
@@ -255,7 +274,8 @@ actor ImmichClient {
         var body = Data()
 
         // Device asset ID field
-        appendFormField(to: &body, boundary: boundary, name: "deviceAssetId", value: fileName)
+        // See the file-backed variant: the file name is not a unique identity.
+        appendFormField(to: &body, boundary: boundary, name: "deviceAssetId", value: deviceAssetId ?? fileName)
 
         // Device ID
         // Server-side identity of this device. Deliberately kept as the upstream value:
@@ -326,7 +346,8 @@ actor ImmichClient {
         fileURL: URL,
         fileName: String,
         creationDate: Date?,
-        mediaType: MediaType
+        mediaType: MediaType,
+        deviceAssetId: String? = nil
     ) async throws -> ImmichUploadResponse {
         let url = try buildURL(path: "/api/assets")
         let boundary = "ImmiCloud-\(UUID().uuidString)"
@@ -345,7 +366,10 @@ actor ImmichClient {
         try MultipartBodyBuilder.build(
             boundary: boundary,
             fields: [
-                (name: "deviceAssetId", value: fileName),
+                // Immich identifies an asset by (deviceId, deviceAssetId). A filename is not
+                // unique — two years of IMG_0001.JPG collide, the server answers "duplicate" and
+                // the second photo is never uploaded. The Photos identifier is unique per asset.
+                (name: "deviceAssetId", value: deviceAssetId ?? fileName),
                 (name: "deviceId", value: "Immich-iCloud-macOS"),
                 (name: "fileCreatedAt", value: dateStr),
                 (name: "fileModifiedAt", value: dateStr),
@@ -638,8 +662,21 @@ actor ImmichClient {
     // MARK: - Private Helpers
 
     private func buildURL(path: String) throws -> URL {
-        let trimmed = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        guard let url = URL(string: trimmed + path) else {
+        var trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { throw AppError.immichConnectionFailed("Invalid server URL: \(baseURL)") }
+        // "192.168.1.5:2283" is what people type; without a scheme URL(string:) reads the host as
+        // the scheme and the request never leaves the machine.
+        if !trimmed.contains("://") { trimmed = "https://" + trimmed }
+        // A query or fragment in the base URL would swallow the path.
+        for marker in ["?", "#"] where trimmed.contains(marker) {
+            trimmed = String(trimmed[..<trimmed.range(of: marker)!.lowerBound])
+        }
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        guard var components = URLComponents(string: trimmed), components.host != nil else {
+            throw AppError.immichConnectionFailed("Invalid server URL: \(baseURL)")
+        }
+        components.path += path
+        guard let url = components.url else {
             throw AppError.immichConnectionFailed("Invalid server URL: \(baseURL)")
         }
         return url

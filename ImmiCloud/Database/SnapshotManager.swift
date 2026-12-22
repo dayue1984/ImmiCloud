@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 
 /// Information about a database snapshot.
 struct SnapshotInfo: Identifiable {
@@ -137,6 +138,20 @@ final class SnapshotManager {
         }
     }
 
+    /// Opens the file read-only and asks SQLite whether it is a usable ledger.
+    private static func validate(snapshotURL: URL) throws {
+        do {
+            let queue = try DatabaseQueue(path: snapshotURL.path)
+            defer { try? queue.close() }
+            let count = try queue.read { db in
+                try LedgerRecord.fetchCount(db)
+            }
+            AppLogger.shared.info("Snapshot validated: \(count) rows", category: "Snapshot")
+        } catch {
+            throw AppError.snapshotRestoreFailed("The snapshot is not a readable ledger: \(ErrorText.describe(error))")
+        }
+    }
+
     /// Parses "ledger-2026-12-10_171505" (and the pre-restore variant) back into a date.
     private static func dateFromFileName(_ name: String) -> Date? {
         guard let range = name.range(of: #"\d{4}-\d{2}-\d{2}_\d{6}"#, options: .regularExpression)
@@ -172,10 +187,18 @@ final class SnapshotManager {
     }
 
     func restoreSnapshot(_ snapshot: SnapshotInfo) async throws {
-        // 1. Validate snapshot exists
+        // 0. A running worker holds its own connection to this file. Swapping the file under it
+        //    leaves every upload it records afterwards pointing at a deleted inode.
+        guard !SyncWorkerClient.isRunning else {
+            throw AppError.snapshotRestoreFailed("Stop the running sync first")
+        }
+
+        // 1. Validate snapshot exists, and that it is actually a ledger before anything is thrown
+        //    away: restoring a truncated file used to leave the app with an empty database.
         guard FileManager.default.fileExists(atPath: snapshot.url.path) else {
             throw AppError.snapshotRestoreFailed("Snapshot file not found")
         }
+        try Self.validate(snapshotURL: snapshot.url)
 
         // 2. Create pre-restore backup of current database
         let backupTimestamp = Self.filenameFormatter.string(from: Date())
@@ -188,7 +211,8 @@ final class SnapshotManager {
             AppLogger.shared.info("Created pre-restore backup: \(backupName)", category: "Snapshot")
         }
 
-        // 3. Replace current database with snapshot.
+        // 3. Replace current database with snapshot. The copy lands beside it first, so a failed
+        //    copy cannot take the live database with it.
         // Close the queue first: replacing the file under an open connection leaves SQLite
         // writing into an unlinked inode, and everything afterwards silently disappears.
         await LedgerStore.shared.closeDatabase()
@@ -198,11 +222,15 @@ final class SnapshotManager {
         let snapshotURL = snapshot.url
         do {
             try await Task.detached(priority: .userInitiated) {
+                let stagingURL = dbDir.appendingPathComponent("ledger.restore-tmp")
+                try? FileManager.default.removeItem(at: stagingURL)
+                try FileManager.default.copyItem(at: snapshotURL, to: stagingURL)
+                try Task.checkCancellation()
                 for file in filesToReplace {
                     let dest = dbDir.appendingPathComponent(file)
                     try? FileManager.default.removeItem(at: dest)
                 }
-                try FileManager.default.copyItem(at: snapshotURL, to: currentURL)
+                try FileManager.default.moveItem(at: stagingURL, to: currentURL)
             }.value
             try await LedgerStore.shared.reopenDatabase()
         } catch {

@@ -35,7 +35,12 @@ final class AppState: SyncHost {
     /// the child keeps uploading unless it is told to stop, so kill it here.
     var isSyncing = false {
         didSet {
-            if !isSyncing, SyncWorkerClient.isRunning {
+            guard !isSyncing else { return }
+            // Supersede the run before anything else. The worker exits on SIGTERM without a
+            // `finished` message, which looks exactly like a crash — without this the failure
+            // branch immediately restarted the whole sync in-process, so "Cancel" started a sync.
+            syncRunID = UUID()
+            if SyncWorkerClient.isRunning {
                 SyncWorkerClient.terminateAll()
                 AppLogger.shared.info("Sync worker stopped on request", category: "Sync")
             }
@@ -206,13 +211,17 @@ final class AppState: SyncHost {
 
     // MARK: - Credential Management
 
-    func saveAPIKey(_ key: String) async {
+    @discardableResult
+    func saveAPIKey(_ key: String) async -> Bool {
         self.apiKey = key
         do {
             try CredentialStore.shared.save(ServerCredentials(serverURL: serverURL, apiKey: key))
+            credentialsUnreadable = false
             AppLogger.shared.info("Credentials saved to encrypted local storage", category: "Credentials")
+            return true
         } catch {
             AppLogger.shared.error("Failed to save credentials: \(ErrorText.describe(error))", category: "Credentials")
+            return false
         }
     }
 
@@ -252,7 +261,8 @@ final class AppState: SyncHost {
             AppLogger.shared.info("\(count) failed assets re-queued for upload", category: "Ledger")
             await loadFailedRecords()
             await refreshLedgerStats()
-            await runSync()
+            // Not awaited: the caller is a sheet button, and a sync can run for an hour.
+            Task { await runSync() }
         } catch {
             AppLogger.shared.error("Failed to re-queue failed assets: \(ErrorText.describe(error))", category: "Ledger")
         }
@@ -271,13 +281,20 @@ final class AppState: SyncHost {
         }
     }
 
-    func resetLedger() async {
+    @discardableResult
+    func resetLedger() async -> Bool {
+        guard !isSyncing else {
+            AppLogger.shared.warning("Refusing to reset the ledger while a sync is running", category: "Ledger")
+            return false
+        }
         do {
             try await LedgerStore.shared.resetLedger()
             await refreshLedgerStats()
             AppLogger.shared.warning("Ledger has been reset", category: "Ledger")
+            return true
         } catch {
             AppLogger.shared.error("Failed to reset ledger: \(ErrorText.describe(error))", category: "Ledger")
+            return false
         }
     }
 
@@ -309,6 +326,11 @@ final class AppState: SyncHost {
     }
 
     func importLedger(from url: URL) async -> Bool {
+        // The worker has its own connection to the file this is about to replace.
+        guard !isSyncing, !SyncWorkerClient.isRunning else {
+            AppLogger.shared.warning("Refusing to import a ledger while a sync is running", category: "Ledger")
+            return false
+        }
         do {
             try await LedgerStore.shared.importDatabase(from: url)
             // Reload config after import (config.json may have been replaced)
