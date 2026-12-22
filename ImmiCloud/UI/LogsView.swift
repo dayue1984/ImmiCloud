@@ -14,7 +14,7 @@ struct LogsView: View {
 
     private func filteredEvents() -> [LogEvent] {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        return appState.logEvents.filter { event in
+        return AppLogger.shared.events.filter { event in
             if let level = filterLevel, event.level != level {
                 return false
             }
@@ -70,18 +70,18 @@ struct LogsView: View {
                     Label(T("Export"), systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.bordered)
-                .disabled(appState.logEvents.isEmpty)
+                .disabled(AppLogger.shared.events.isEmpty)
                 .help(T("Save all log events to a text file for sharing or debugging"))
 
                 Button {
-                    appState.logEvents.removeAll()
+                    AppLogger.shared.clear()
                     AppLogger.shared.clear()
                     scheduleRecompute(debounce: false)
                 } label: {
                     Label(T("Clear"), systemImage: "trash")
                 }
                 .buttonStyle(.bordered)
-                .disabled(appState.logEvents.isEmpty)
+                .disabled(AppLogger.shared.events.isEmpty)
                 .help(T("Remove all log events from the current session"))
             }
             .padding(24)
@@ -96,7 +96,7 @@ struct LogsView: View {
 
             if visibleEvents.isEmpty {
                 Spacer()
-                if appState.logEvents.isEmpty {
+                if AppLogger.shared.events.isEmpty {
                     EmptyStateView(
                         icon: "doc.text",
                         title: "No Log Events",
@@ -146,7 +146,7 @@ struct LogsView: View {
 
                 // Footer with count
                 HStack {
-                    Text(String(format: T("%d of %d events"), visibleEvents.count, appState.logEvents.count))
+                    Text(String(format: T("%d of %d events"), visibleEvents.count, AppLogger.shared.events.count))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                     Spacer()
@@ -162,12 +162,12 @@ struct LogsView: View {
         }
         .task {
             scheduleRecompute(debounce: false)
-            var lastCount = appState.logEvents.count
+            var lastCount = AppLogger.shared.events.count
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled else { return }
-                if appState.logEvents.count != lastCount {
-                    lastCount = appState.logEvents.count
+                if AppLogger.shared.events.count != lastCount {
+                    lastCount = AppLogger.shared.events.count
                     scheduleRecompute(debounce: false)
                 }
             }

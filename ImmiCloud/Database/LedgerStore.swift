@@ -999,11 +999,12 @@ actor LedgerStore {
         }
     }
 
-    func getUnresolvedConflicts() throws -> [SyncConflict] {
+    func getUnresolvedConflicts(limit: Int = 200, offset: Int = 0) throws -> [SyncConflict] {
         try db().read { db in
             try SyncConflict
                 .filter(SyncConflict.Columns.resolvedAt == nil)
                 .order(SyncConflict.Columns.detectedAt.desc)
+                .limit(limit, offset: offset)
                 .fetchAll(db)
         }
     }

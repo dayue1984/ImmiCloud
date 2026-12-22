@@ -99,9 +99,11 @@ struct ConflictReviewView: View {
 
     // MARK: - Helpers
 
-    private var unresolvedCount: Int {
-        conflicts.filter { $0.resolvedAt == nil }.count
-    }
+    /// From SQL, not from the loaded page: the list below is capped, the count is not.
+    @State private var unresolvedCount = 0
+    /// Rows requested at once. A conflict per failed upload can pile up; the header states how
+    /// many there really are.
+    private let pageLimit = 200
 
     private func loadConflicts() async {
         isLoading = true
@@ -109,10 +111,11 @@ struct ConflictReviewView: View {
 
         do {
             if showResolved {
-                conflicts = try await LedgerStore.shared.getAllConflicts()
+                conflicts = try await LedgerStore.shared.getAllConflicts(limit: pageLimit)
             } else {
-                conflicts = try await LedgerStore.shared.getUnresolvedConflicts()
+                conflicts = try await LedgerStore.shared.getUnresolvedConflicts(limit: pageLimit)
             }
+            unresolvedCount = try await LedgerStore.shared.getUnresolvedConflictCount()
         } catch {
             AppLogger.shared.error("Failed to load conflicts: \(ErrorText.describe(error))", category: "UI")
         }

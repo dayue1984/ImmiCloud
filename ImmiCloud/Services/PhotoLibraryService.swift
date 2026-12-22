@@ -351,26 +351,43 @@ actor PhotoLibraryService {
     // MARK: - Thumbnail Generation
 
     func requestThumbnail(for asset: PHAsset, size: CGSize) async -> NSImage? {
-        let guardOnce = ContinuationGuard()
-        return await withCheckedContinuation { continuation in
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .opportunistic
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = true
-            options.isSynchronous = false
+        let key = asset.localIdentifier
+        let tracker = requests
+        let box = ThumbnailContinuation()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                box.attach(continuation)
 
-            imageManager.requestImage(
-                for: asset,
-                targetSize: size,
-                contentMode: .aspectFill,
-                options: options
-            ) { image, info in
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if !isDegraded {
-                    guard guardOnce.claim() else { return }
-                    continuation.resume(returning: image)
+                let options = PHImageRequestOptions()
+                options.deliveryMode = .opportunistic
+                options.resizeMode = .fast
+                options.isNetworkAccessAllowed = true
+                options.isSynchronous = false
+
+                let requestID = imageManager.requestImage(
+                    for: asset,
+                    targetSize: size,
+                    contentMode: .aspectFill,
+                    options: options
+                ) { image, info in
+                    tracker.forgetImage(key)
+                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    if isDegraded { return }   // wait for the final frame
+                    box.finish(image)
+                }
+
+                // A row that scrolled away cancels its task; the request must go with it instead
+                // of finishing an iCloud download nobody is waiting for.
+                if box.isFinished {
+                    imageManager.cancelImageRequest(requestID)
+                } else {
+                    tracker.trackImage(requestID, for: key)
                 }
             }
+        } onCancel: {
+            if let id = tracker.takeImage(key) { imageManager.cancelImageRequest(id) }
+            // PhotoKit may answer a cancelled request, or never answer at all.
+            box.finish(nil)
         }
     }
 
@@ -562,5 +579,44 @@ actor PhotoLibraryService {
 
     func stopAllCaching() {
         imageManager.stopCachingImagesForAllAssets()
+    }
+}
+
+/// Single-shot continuation for one thumbnail request.
+///
+/// The request can finish in the PhotoKit handler, be cancelled from another thread, or never call
+/// back at all; all three paths have to resume exactly once.
+private final class ThumbnailContinuation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<NSImage?, Never>?
+    private var finished = false
+
+    func attach(_ continuation: CheckedContinuation<NSImage?, Never>) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            continuation.resume(returning: nil)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
+
+    func finish(_ image: NSImage?) {
+        lock.lock()
+        guard !finished, let continuation else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        self.continuation = nil
+        lock.unlock()
+        continuation.resume(returning: image)
     }
 }

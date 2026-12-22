@@ -355,6 +355,10 @@ actor ImmichClient {
             destinationURL: bodyURL
         )
 
+        // The body is complete, so the source is dead weight: a 4 GB clip otherwise sat next to
+        // its own 4 GB body for the whole upload. The caller's `cleanup()` then does nothing.
+        try? FileManager.default.removeItem(at: fileURL)
+
         let (responseData, response) = try await performTrackedUpload(
             request: request,
             bodyFileURL: bodyURL,

@@ -15,6 +15,8 @@ struct PreviewView: View {
     /// evaluation — including every scroll tick, because the list reads `filteredAssets.count`
     /// in its header too.
     @State private var filteredAssets: [AssetSummary] = []
+    /// Selected row looked up by id instead of scanning 28.8k summaries on every body pass.
+    @State private var assetIndex: [String: AssetSummary] = [:]
     @State private var filterTask: Task<Void, Never>?
 
     private func rebuildFiltered(debounce: Bool) {
@@ -29,15 +31,18 @@ struct PreviewView: View {
             let source = appState.scannedAssets
             if type == .all && query.isEmpty {
                 filteredAssets = source
+                assetIndex = Dictionary(source.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 return
             }
-            filteredAssets = source.filter { asset in
+            let filtered = source.filter { asset in
                 if type == .photos && asset.mediaType != .photo { return false }
                 if type == .videos && asset.mediaType != .video { return false }
                 guard !query.isEmpty else { return true }
                 return asset.filename.lowercased().contains(query) ||
                        asset.localAssetId.lowercased().contains(query)
             }
+            filteredAssets = filtered
+            assetIndex = Dictionary(filtered.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
     }
 
@@ -65,6 +70,7 @@ struct PreviewView: View {
             // only this tab reads. Scanning again takes milliseconds.
             appState.scannedAssets = []
             filteredAssets = []
+            assetIndex = [:]
         }
     }
 
@@ -190,7 +196,7 @@ struct PreviewView: View {
 
                 // Detail panel
                 if let selectedId = selectedAssetId,
-                   let asset = appState.scannedAssets.first(where: { $0.id == selectedId }) {
+                   let asset = assetIndex[selectedId] {
                     AssetDetailView(asset: asset)
                         .environment(appState)
                 } else {

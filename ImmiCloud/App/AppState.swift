@@ -74,7 +74,6 @@ final class AppState: SyncHost {
     var snapshotManagerStarted = false
 
     // MARK: - Logs
-    var logEvents: [LogEvent] = []
 
     /// Set once the legacy Keychain migration has been attempted; keeps the app away
     /// from the Keychain entirely from then on.
@@ -92,16 +91,6 @@ final class AppState: SyncHost {
         let loaded = AppConfig.load()
         self.config = loaded
         self.serverURL = loaded.serverURL
-
-        // Wire logger to feed logEvents. Capped: this array lives for the whole session and
-        // used to grow without bound while LogsView re-filtered all of it on every frame.
-        AppLogger.shared.onNewEvent = { [weak self] event in
-            guard let self else { return }
-            self.logEvents.append(event)
-            if self.logEvents.count > 5_000 {
-                self.logEvents.removeFirst(500)
-            }
-        }
 
         // Credentials live in an encrypted local file — no Keychain, no prompts.
         if let stored = CredentialStore.shared.load() {
