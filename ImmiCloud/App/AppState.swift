@@ -56,6 +56,9 @@ final class AppState: SyncHost {
     /// offer the fix instead of a generic "check the logs".
     var photosAccessBlocked = false
     var scannedAssets: [AssetSummary] = []
+    /// Bumped whenever a row inside `scannedAssets` changes. The array's `count` does not move on
+    /// a per-asset edit, so views that copy it could not tell they were stale.
+    var scanRevision = 0
     var isScanning = false
     var totalInLibrary: Int = 0
     var filteredOutCount: Int = 0
@@ -486,6 +489,7 @@ final class AppState: SyncHost {
             if let idx = scannedAssets.firstIndex(where: { $0.localAssetId == localAssetId }) {
                 scannedAssets[idx].status = .ignored
                 scannedAssets[idx].immichAssetId = nil
+                scanRevision += 1
             }
             AppLogger.shared.info("Marked asset as Never Upload: \(localAssetId)", category: "Preview")
         } catch {
@@ -614,6 +618,7 @@ final class AppState: SyncHost {
                let idx = scannedAssets.firstIndex(where: { $0.localAssetId == localAssetId }) {
                 scannedAssets[idx].status = AssetStatus(rawValue: record.status) ?? .new
                 scannedAssets[idx].immichAssetId = record.immichAssetId
+                scanRevision += 1
             }
         } catch {
             isSyncing = false

@@ -124,8 +124,10 @@ final class SnapshotManager {
             }
         }
 
-        // Delete snapshots not in the keep set
+        // Delete snapshots not in the keep set — but never the copy taken just before a restore.
+        // `listSnapshots` matches any `ledger-` prefix, so that safety copy used to be eligible.
         for snapshot in snapshots where !toKeep.contains(snapshot.url) {
+            if snapshot.url.lastPathComponent.hasPrefix("ledger-pre-restore-") { continue }
             do {
                 try FileManager.default.removeItem(at: snapshot.url)
                 AppLogger.shared.info("Pruned old snapshot: \(snapshot.url.lastPathComponent)", category: "Snapshot")

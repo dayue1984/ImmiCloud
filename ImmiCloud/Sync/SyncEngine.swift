@@ -193,6 +193,8 @@ final class SyncEngine {
             return
         }
 
+        ImmichClient.sweepStaleUploadTemps()
+
         // Close out failures whose asset no longer exists (deleted, or sitting in Recently
         // Deleted). They can never succeed, and left in the ledger they keep the dashboard's
         // "Failed" count up for ever with nothing the user could do about it.

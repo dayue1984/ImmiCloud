@@ -243,6 +243,7 @@ enum ChineseStrings {
         "Server credentials can't be read on this Mac": "这台电脑读不出已保存的服务器凭据",
         "The key is encrypted for the machine it was saved on. Enter the API key again in Settings to resume syncing.": "密钥绑定在保存它的那台电脑上。请在设置里重新填写 API Key，同步就会恢复。",
         "Open Settings": "打开设置",
+        "Showing the first %d of %d items": "只显示前 %d 项，共 %d 项",
         "Failed Uploads": "上传失败",
         "These assets could not be uploaded. Retrying is worth a try when the server or the network was down; if the item no longer exists in the photo library it cannot be retried at all.": "这些素材没能上传。如果当时服务器或网络出了故障，重试通常能成功；如果原图已经不在照片库里，就再也无法重试了。",
         "Nothing has failed": "没有失败的上传",

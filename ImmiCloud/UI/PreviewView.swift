@@ -58,6 +58,14 @@ struct PreviewView: View {
         .onChange(of: searchText) { _, _ in rebuildFiltered(debounce: true) }
         .onChange(of: filterType) { _, _ in rebuildFiltered(debounce: false) }
         .onChange(of: appState.scannedAssets.count) { _, _ in rebuildFiltered(debounce: false) }
+        // A row's status can change without the count moving (Never Upload, force re-upload).
+        .onChange(of: appState.scanRevision) { _, _ in rebuildFiltered(debounce: false) }
+        .onDisappear {
+            // ~10 MB of AssetSummary plus the second copy `filteredAssets` pins, for a list that
+            // only this tab reads. Scanning again takes milliseconds.
+            appState.scannedAssets = []
+            filteredAssets = []
+        }
     }
 
     // MARK: - Toolbar

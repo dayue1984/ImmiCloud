@@ -95,7 +95,7 @@ final class DryRunTests: XCTestCase {
         let record = try await store.record(forLocalAssetId: "nonexistent")
         XCTAssertNil(record)
 
-        let all = try await store.allRecords()
+        let all = try await store.allRecords(limit: 100, offset: 0)
         XCTAssertTrue(all.isEmpty, "Empty ledger should return no records")
 
         let stats = try await store.stats()

@@ -292,6 +292,31 @@ actor ImmichClient {
         return try decoder.decode(ImmichUploadResponse.self, from: responseData)
     }
 
+    /// Remove temp files an interrupted run leaves behind — multipart bodies and materialised
+    /// assets both live in the temporary directory and nothing deletes them if the process is
+    /// killed mid-upload. A 4 GB video meant an 8 GB body copy sitting there until the system
+    /// cleaned the directory.
+    static func sweepStaleUploadTemps(olderThan age: TimeInterval = 3600) {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
+        let cutoff = Date().addingTimeInterval(-age)
+        var removed = 0
+        for name in names where name.hasPrefix("immich-body-") || name.hasPrefix("immich-asset-") {
+            let url = dir.appendingPathComponent(name)
+            guard let attributes = try? fm.attributesOfItem(atPath: url.path),
+                  let modified = attributes[.modificationDate] as? Date,
+                  modified < cutoff else { continue }
+            if (try? fm.removeItem(at: url)) != nil { removed += 1 }
+        }
+        if removed > 0 {
+            let count = removed
+            Task { @MainActor in
+                AppLogger.shared.info("Removed \(count) stale upload temp file(s)", category: "Sync")
+            }
+        }
+    }
+
     // MARK: - Tracked Upload (progress monitoring + stall detection)
 
     /// Upload straight from a file: the multipart envelope is assembled in a temp file on

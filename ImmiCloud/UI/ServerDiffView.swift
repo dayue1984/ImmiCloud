@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct ServerDiffView: View {
+    /// Rows rendered at once. A reset ledger can leave every server asset orphaned (~29k rows);
+    /// building that many view nodes at once stalled the window for seconds.
+    private let rowLimit = 500
+
     @Environment(AppState.self) private var appState
     @State private var result: ReconciliationEngine.ReconciliationResult?
     @State private var isLoading = false
@@ -219,8 +223,11 @@ struct ServerDiffView: View {
                     .help(selectedOrphanIds.count == assets.count ? "Deselect all orphaned assets" : "Select all orphaned assets for deletion")
                 }
 
-                ForEach(assets) { asset in
-                    orphanedAssetRow(asset)
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(assets.prefix(rowLimit))) { asset in
+                        orphanedAssetRow(asset)
+                    }
+                    if assets.count > rowLimit { truncatedNote(assets.count) }
                 }
             }
         }
@@ -272,8 +279,11 @@ struct ServerDiffView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                ForEach(records, id: \.localAssetId) { record in
-                    missingAssetRow(record)
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(records.prefix(rowLimit)), id: \.localAssetId) { record in
+                        missingAssetRow(record)
+                    }
+                    if records.count > rowLimit { truncatedNote(records.count) }
                 }
             }
         }
@@ -321,8 +331,11 @@ struct ServerDiffView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                ForEach(mismatches, id: \.local.localAssetId) { mismatch in
-                    mismatchRow(mismatch)
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(mismatches.prefix(rowLimit)), id: \.local.localAssetId) { mismatch in
+                        mismatchRow(mismatch)
+                    }
+                    if mismatches.count > rowLimit { truncatedNote(mismatches.count) }
                 }
             }
         }
@@ -425,4 +438,12 @@ struct ServerDiffView: View {
             errorMessage = ErrorText.describe(error)
         }
     }
+
+    private func truncatedNote(_ total: Int) -> some View {
+        Text(String(format: T("Showing the first %d of %d items"), rowLimit, total))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 6)
+    }
+
 }

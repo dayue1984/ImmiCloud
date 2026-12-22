@@ -29,19 +29,19 @@ actor ReconciliationEngine {
             AppLogger.shared.info("Starting server reconciliation...", category: "Reconciliation")
         }
 
-        // Step 1: Load our uploaded records first. This is the smaller side (one row per
-        // upload, no per-page JSON decode) and it is what the server pages are matched against.
-        let uploadedRecords = try await LedgerStore.shared.records(withStatus: .uploaded)
-        let uploadedCount = uploadedRecords.count
+        // Step 1: three columns per uploaded row, not whole records. Matching 29k rows against
+        // paged server results used to materialise every LedgerRecord — 184 bytes of struct plus
+        // four heap strings each, ~15 MB — just to compare one checksum per asset.
+        let stamps = try await LedgerStore.shared.uploadedStamps()
+        let uploadedCount = stamps.count
         Task { @MainActor in
             AppLogger.shared.info("Found \(uploadedCount) uploaded records in ledger", category: "Reconciliation")
         }
 
-        var ledgerByImmichId: [String: LedgerRecord] = [:]
-        ledgerByImmichId.reserveCapacity(uploadedRecords.count)
-        for record in uploadedRecords {
-            guard let immichId = record.immichAssetId else { continue }
-            ledgerByImmichId[immichId] = record
+        var stampsByImmichId: [String: LedgerStore.UploadedStamp] = [:]
+        stampsByImmichId.reserveCapacity(stamps.count)
+        for stamp in stamps {
+            stampsByImmichId[stamp.immichAssetId] = stamp
         }
 
         // Step 2: Walk the server page by page instead of materialising every asset first.
@@ -49,9 +49,9 @@ actor ReconciliationEngine {
         // for a 28k-asset library) at the same time, and the whole result then stayed alive in
         // the SwiftUI view state.
         var orphanedOnServer: [ImmichAssetSummary] = []
-        var checksumMismatches: [(local: LedgerRecord, server: ImmichAssetSummary)] = []
+        var mismatchedStamps: [(stamp: LedgerStore.UploadedStamp, server: ImmichAssetSummary)] = []
         var seenOnServer = Set<String>()
-        seenOnServer.reserveCapacity(uploadedRecords.count)
+        seenOnServer.reserveCapacity(stamps.count)
 
         let pageSize = 1_000
         var page = 1
@@ -63,10 +63,10 @@ actor ReconciliationEngine {
 
             for serverAsset in result.items {
                 seenOnServer.insert(serverAsset.id)
-                if let record = ledgerByImmichId[serverAsset.id] {
+                if let stamp = stampsByImmichId[serverAsset.id] {
                     if let serverChecksum = serverAsset.checksum,
-                       !checksumsMatch(record.serverChecksum, serverChecksum) {
-                        checksumMismatches.append((local: record, server: serverAsset))
+                       !checksumsMatch(stamp.serverChecksum, serverChecksum) {
+                        mismatchedStamps.append((stamp: stamp, server: serverAsset))
                     }
                 } else {
                     orphanedOnServer.append(serverAsset)
@@ -81,13 +81,19 @@ actor ReconciliationEngine {
             AppLogger.shared.info("Found \(serverCount) assets on server with our device ID", category: "Reconciliation")
         }
 
-        // Step 3: Anything still marked uploaded in the ledger but absent from the server.
-        var missingFromServer: [LedgerRecord] = []
-        for record in uploadedRecords {
-            guard let immichId = record.immichAssetId else { continue }
-            if !seenOnServer.contains(immichId) {
-                missingFromServer.append(record)
-            }
+        // Step 3: anything still marked uploaded but absent from the server. Full records are
+        // fetched only for these ids — normally none or a handful.
+        let missingIds = stamps.filter { !seenOnServer.contains($0.immichAssetId) }.map(\.localAssetId)
+        let missingFromServer = try await LedgerStore.shared
+            .records(forLocalAssetIds: missingIds)
+            .sorted { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }
+
+        let mismatchIds = mismatchedStamps.map(\.stamp.localAssetId)
+        let mismatchRecords = try await LedgerStore.shared.records(forLocalAssetIds: mismatchIds)
+        let recordById = Dictionary(mismatchRecords.map { ($0.localAssetId, $0) }, uniquingKeysWith: { first, _ in first })
+        let checksumMismatches: [(local: LedgerRecord, server: ImmichAssetSummary)] = mismatchedStamps.compactMap { item in
+            guard let record = recordById[item.stamp.localAssetId] else { return nil }
+            return (local: record, server: item.server)
         }
 
         let result = ReconciliationResult(

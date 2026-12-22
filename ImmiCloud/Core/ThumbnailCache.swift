@@ -14,11 +14,12 @@ final class ThumbnailCache {
     static let shared = ThumbnailCache()
 
     /// One size for every caller (list rows downscale themselves) so an asset has exactly
-    /// one cache entry. 120×120 RGBA ≈ 57 KB, so 600 entries ≈ 35 MB — several screens of
-    /// scrolling in both the preview list and the selective-sync grid.
+    /// one cache entry. 120×120 RGBA ≈ 57 KB: 200 entries ≈ 11 MB, which is a couple of screens
+    /// of rows. The old 600/48 MB ceiling made this cache the largest block in a 60 MB process,
+    /// and at 48 rows a screen it was holding images nobody would scroll back to.
     static let thumbnailSize = CGSize(width: 120, height: 120)
-    private static let countLimit = 600
-    private static let totalCostLimit = 48 * 1024 * 1024
+    private static let countLimit = 200
+    private static let totalCostLimit = 16 * 1024 * 1024
 
     private let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()

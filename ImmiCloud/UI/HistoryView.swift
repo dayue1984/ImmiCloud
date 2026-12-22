@@ -12,8 +12,14 @@ struct LedgerRecordsView: View {
     @State private var isLoadingMore = false
     @State private var hasMore = true
     @State private var totalCount = 0
+    /// Where the next page starts. Kept separate from `records.count` because the window below
+    /// drops rows from the front once the user scrolls deep.
+    @State private var nextOffset = 0
 
     private let pageSize = 200
+    /// Rows kept in memory. Scrolling to the end of a 34k-row ledger used to hold every row
+    /// (~13 MB); past this window the oldest loaded rows are dropped and can be re-fetched.
+    private let windowSize = 2_000
 
     private var filteredRecords: [LedgerRecord] { records }
 
@@ -152,6 +158,7 @@ struct LedgerRecordsView: View {
         do {
             let page = try await fetchPage(offset: 0)
             records = page
+            nextOffset = page.count
             hasMore = page.count == pageSize
             totalCount = try await LedgerStore.shared.countRecords(status: filterStatus)
         } catch {
@@ -167,8 +174,12 @@ struct LedgerRecordsView: View {
         isLoadingMore = true
         defer { isLoadingMore = false }
         do {
-            let next = try await fetchPage(offset: records.count)
+            let next = try await fetchPage(offset: nextOffset)
             records.append(contentsOf: next)
+            nextOffset += next.count
+            if records.count > windowSize {
+                records.removeFirst(records.count - windowSize)
+            }
             hasMore = next.count == pageSize
         } catch {
             AppLogger.shared.error("Failed to load more history: \(ErrorText.describe(error))", category: "History")

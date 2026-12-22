@@ -87,7 +87,10 @@ struct LogsView: View {
             .padding(24)
             .onChange(of: searchText) { _, _ in scheduleRecompute(debounce: true) }
             .onChange(of: filterLevel) { _, _ in scheduleRecompute(debounce: false) }
-            .onChange(of: appState.logEvents.count) { _, _ in scheduleRecompute(debounce: true) }
+            // Deliberately not `onChange(of: appState.logEvents.count)`: during a sync that fires
+            // for every line, creating and cancelling a debounce task thousands of times. The
+            // polling loop below notices changes at most twice a second.
+
 
             Divider()
 
@@ -157,7 +160,19 @@ struct LogsView: View {
                 .padding(.vertical, 6)
             }
         }
-        .task { scheduleRecompute(debounce: false) }
+        .task {
+            scheduleRecompute(debounce: false)
+            var lastCount = appState.logEvents.count
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled else { return }
+                if appState.logEvents.count != lastCount {
+                    lastCount = appState.logEvents.count
+                    scheduleRecompute(debounce: false)
+                }
+            }
+        }
+        .onDisappear { recomputeTask?.cancel() }
     }
 
     private func colorForLevel(_ level: LogEvent.LogLevel) -> Color {

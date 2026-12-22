@@ -311,14 +311,6 @@ actor LedgerStore {
 
     // MARK: - Fetch
 
-    func allRecords() throws -> [LedgerRecord] {
-        try db().read { db in
-            try LedgerRecord
-                .order(Column("creationDate").desc)
-                .fetchAll(db)
-        }
-    }
-
     /// Paged variant for the history list: a 35k-row table should not be materialised
     /// into an array of structs just to show the first screen.
     func allRecords(limit: Int, offset: Int) throws -> [LedgerRecord] {
@@ -460,11 +452,68 @@ actor LedgerStore {
     /// a large library used to fire tens of thousands of awaited SQL lookups.
     func syncedOrIgnoredAssetIds() throws -> Set<String> {
         try db().read { db in
-            let rows = try Row.fetchAll(
+            // Straight into a Set: fetching Rows and then mapping them held three copies of
+            // 35k strings at peak (Rows, [String], Set) for no reason.
+            Set(try String.fetchAll(
                 db,
                 sql: "SELECT localAssetId FROM ledger WHERE status IN ('ignored', 'uploaded', 'blocked')"
+            ))
+        }
+    }
+
+    // MARK: - Projections
+
+    /// The three columns reconciliation actually reads from uploaded rows.
+    ///
+    /// Matching 29k rows against paged server results used to materialise every `LedgerRecord` —
+    /// 184 bytes of struct plus four heap strings each, ~15 MB — to compare one checksum.
+    struct UploadedStamp: Sendable {
+        let localAssetId: String
+        let immichAssetId: String
+        let serverChecksum: String?
+    }
+
+    func uploadedStamps() throws -> [UploadedStamp] {
+        try db().read { db in
+            let cursor = try Row.fetchCursor(
+                db,
+                sql: """
+                    SELECT localAssetId, immichAssetId, serverChecksum
+                      FROM ledger
+                     WHERE status = 'uploaded' AND immichAssetId IS NOT NULL
+                    """
             )
-            return Set(rows.map { $0["localAssetId"] as String })
+            var stamps: [UploadedStamp] = []
+            while let row = try cursor.next() {
+                stamps.append(UploadedStamp(
+                    localAssetId: row["localAssetId"],
+                    immichAssetId: row["immichAssetId"],
+                    serverChecksum: row["serverChecksum"]
+                ))
+            }
+            return stamps
+        }
+    }
+
+    /// Full records for a known set of ids, in chunks so the SQL never carries 29k placeholders.
+    func records(forLocalAssetIds ids: [String]) throws -> [LedgerRecord] {
+        guard !ids.isEmpty else { return [] }
+        return try db().read { db in
+            var records: [LedgerRecord] = []
+            records.reserveCapacity(ids.count)
+            var index = 0
+            let chunk = 500
+            while index < ids.count {
+                let slice = Array(ids[index..<min(index + chunk, ids.count)])
+                let placeholders = Self.placeholders(count: slice.count)
+                records += try LedgerRecord.fetchAll(
+                    db,
+                    sql: "SELECT * FROM ledger WHERE localAssetId IN (\(placeholders))",
+                    arguments: StatementArguments(slice)
+                )
+                index += chunk
+            }
+            return records
         }
     }
 
@@ -1070,6 +1119,7 @@ actor LedgerStore {
         // Validate the imported database is a valid SQLite file
         do {
             let testDB = try DatabaseQueue(path: importedDB.path)
+            defer { try? testDB.close() }
             _ = try testDB.read { db in
                 try LedgerRecord.fetchCount(db)
             }

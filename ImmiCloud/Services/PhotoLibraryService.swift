@@ -430,12 +430,29 @@ actor PhotoLibraryService {
                 }
                 let resources = PHAssetResource.assetResources(for: asset)
                 let filename = resources.first?.originalFilename ?? "unknown"
-                continuation.resume(returning: MaterializedAsset(
-                    data: data,
-                    fileURL: nil,
-                    filename: filename,
-                    uniformTypeIdentifier: uti
-                ))
+
+                // Hand the bytes over as a file, not a Data. The upload builds its multipart body
+                // on disk, so a Data here meant three live copies of the same image (data → body →
+                // URLSession) — about 45 MB with the default three uploads in flight.
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("immich-asset-\(UUID().uuidString)")
+                do {
+                    try data.write(to: tempURL, options: .atomic)
+                    continuation.resume(returning: MaterializedAsset(
+                        data: nil,
+                        fileURL: tempURL,
+                        filename: filename,
+                        uniformTypeIdentifier: uti
+                    ))
+                } catch {
+                    // Falling back to memory is still correct, just heavier.
+                    continuation.resume(returning: MaterializedAsset(
+                        data: data,
+                        fileURL: nil,
+                        filename: filename,
+                        uniformTypeIdentifier: uti
+                    ))
+                }
             }
             requests.trackImage(requestID, for: key)
         }

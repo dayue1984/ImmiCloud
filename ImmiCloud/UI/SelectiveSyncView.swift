@@ -6,19 +6,19 @@ struct SelectiveSyncView: View {
     @State private var assets: [PHAsset] = []
     @State private var selectedIds: Set<String> = []
     @State private var isLoading = false
-    @State private var searchText = ""
     @State private var showOnlySelected = false
+    /// What the grid draws. Computed when the selection or the toggle changes, not on every body
+    /// evaluation: with "Show Selected Only" on that was a 28.8k-element filter per click.
+    @State private var visibleAssets: [PHAsset] = []
 
     private let gridColumns = [
         GridItem(.adaptive(minimum: 100, maximum: 120), spacing: 8)
     ]
 
-    private var filteredAssets: [PHAsset] {
-        var result = assets
-        if showOnlySelected {
-            result = result.filter { selectedIds.contains($0.localIdentifier) }
-        }
-        return result
+    private func rebuildVisible() {
+        visibleAssets = showOnlySelected
+            ? assets.filter { selectedIds.contains($0.localIdentifier) }
+            : assets
     }
 
     var body: some View {
@@ -43,6 +43,16 @@ struct SelectiveSyncView: View {
         .task {
             await loadAssets()
             await loadSelectedIds()
+        }
+        .onChange(of: showOnlySelected) { _, _ in rebuildVisible() }
+        .onChange(of: selectedIds) { _, _ in
+            if showOnlySelected { rebuildVisible() }
+        }
+        .onDisappear {
+            // The whole library as PHAsset proxies is ~5 MB plus PhotoKit handles; nothing here
+            // needs to outlive the tab.
+            assets = []
+            visibleAssets = []
         }
     }
 
@@ -119,7 +129,7 @@ struct SelectiveSyncView: View {
     private var assetGrid: some View {
         ScrollView {
             LazyVGrid(columns: gridColumns, spacing: 8) {
-                ForEach(filteredAssets, id: \.localIdentifier) { asset in
+                ForEach(visibleAssets, id: \.localIdentifier) { asset in
                     AssetThumbnailCell(
                         asset: asset,
                         isSelected: selectedIds.contains(asset.localIdentifier),
@@ -153,7 +163,7 @@ struct SelectiveSyncView: View {
     }
 
     private func selectAllVisible() {
-        let visibleIds = filteredAssets.map { $0.localIdentifier }
+        let visibleIds = visibleAssets.map { $0.localIdentifier }
         Task {
             do {
                 try await LedgerStore.shared.addToSelection(localAssetIds: visibleIds)
@@ -188,6 +198,7 @@ struct SelectiveSyncView: View {
             filterConfig: appState.config.filterConfig
         )
         assets = result.assets
+        rebuildVisible()
     }
 
     private func loadSelectedIds() async {
