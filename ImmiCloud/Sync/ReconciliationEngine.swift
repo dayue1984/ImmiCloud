@@ -16,6 +16,9 @@ actor ReconciliationEngine {
         let missingFromServer: [LedgerRecord]
         /// Assets where local fingerprint doesn't match server checksum
         let checksumMismatches: [(local: LedgerRecord, server: ImmichAssetSummary)]
+        /// How many assets this device has on the server — the denominator for "is this a mass
+        /// delete?" questions.
+        let serverAssetCount: Int
 
         var totalIssues: Int {
             orphanedOnServer.count + missingFromServer.count + checksumMismatches.count
@@ -96,10 +99,30 @@ actor ReconciliationEngine {
             return (local: record, server: item.server)
         }
 
+        // Mismatches become conflict rows so they can be resolved one by one. Deduplicated, so a
+        // repeated reconciliation does not pile up copies of the same finding.
+        var newConflicts = 0
+        for mismatch in checksumMismatches {
+            do {
+                let inserted = try await LedgerStore.shared.recordConflictIfNew(
+                    localAssetId: mismatch.local.localAssetId,
+                    immichAssetId: mismatch.server.id,
+                    conflictType: .checksumMismatch,
+                    localFingerprint: mismatch.local.fingerprint,
+                    serverChecksum: mismatch.server.checksum
+                )
+                if inserted { newConflicts += 1 }
+            } catch {
+                let message = "Could not record a conflict for \(mismatch.local.localAssetId): \(ErrorText.describe(error))"
+                Task { @MainActor in AppLogger.shared.warning(message, category: "Reconciliation") }
+            }
+        }
+
         let result = ReconciliationResult(
             orphanedOnServer: orphanedOnServer,
             missingFromServer: missingFromServer,
-            checksumMismatches: checksumMismatches
+            checksumMismatches: checksumMismatches,
+            serverAssetCount: serverCount
         )
 
         let orphanCount = orphanedOnServer.count
@@ -107,7 +130,7 @@ actor ReconciliationEngine {
         let mismatchCount = checksumMismatches.count
         Task { @MainActor in
             AppLogger.shared.info(
-                "Reconciliation complete: \(orphanCount) orphaned, \(missingCount) missing, \(mismatchCount) mismatches",
+                "Reconciliation complete: \(orphanCount) orphaned, \(missingCount) missing, \(mismatchCount) mismatches (\(newConflicts) new conflict records)",
                 category: "Reconciliation"
             )
         }

@@ -19,14 +19,19 @@ struct ServerCredentials: Codable, Equatable {
 /// Layout: `credentials.enc` (0600) holds JSON `{ v, salt, payload }`, where `payload` is the
 /// AES-256-GCM sealed box of `ServerCredentials` authenticated against a fixed string.
 ///
-/// Version 2 (current) derives the wrapping key from a random 32-byte secret kept in the login
-/// Keychain. That is the point of v2: v1 derived the key from the hardware UUID, the login name and
-/// the bundle id — all readable by any process running as this user — so the file was only safe from
-/// being copied to another Mac. Now reading it needs the login keychain.
+/// Version 3 (current) derives the wrapping key from a random 32-byte secret in `credentials.key`
+/// (0600, next to this file) combined with the machine-bound material. So one file on its own is
+/// useless: `credentials.enc` alone cannot be opened even by another process, and the pair cannot be
+/// opened on another Mac.
 ///
-/// v1 files are still readable with the old derivation and are re-wrapped as v2 on the first
-/// successful load. If the Keychain refuses (locked, missing, denied), `save` falls back to the v1
-/// derivation rather than leaving the user with no working app, and says so in the log.
+/// It deliberately does NOT use the login Keychain. A self-signed app's Keychain item is bound to its
+/// code signature, and every rebuild gets a new one — macOS then stops the app at launch behind a
+/// "wants to access your keychain" prompt. A mechanism that blocks startup after each update is not
+/// protection, it is an outage. A future Developer ID build with a keychain access group could move
+/// the secret into the Keychain without that cost.
+///
+/// v1 (machine-derived) and v2 (keychain-held secret) files are still readable and are re-wrapped as
+/// v3 on the first successful load.
 final class CredentialStore {
     static let shared = CredentialStore()
 
@@ -40,7 +45,12 @@ final class CredentialStore {
     private let fileURL: URL
     private let keychainService: String
     private let keychainAccount = "wrapping-key"
-    private let currentVersion = 2
+    private let currentVersion = 3
+
+    /// Random 32-byte secret; 0600, next to the encrypted file.
+    private var secretFileURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("credentials.key")
+    }
 
     private init() {
         // Same directory the ledger uses, so backups and the data folder stay together.
@@ -76,6 +86,7 @@ final class CredentialStore {
         lock.lock()
         defer { lock.unlock() }
         try? FileManager.default.removeItem(at: fileURL)
+        try? FileManager.default.removeItem(at: secretFileURL)
         deleteKeychainSecret()
     }
 
@@ -86,13 +97,32 @@ final class CredentialStore {
 
         switch envelope.version {
         case currentVersion:
-            guard let secret = try? wrappingSecret() else {
-                log("Credentials exist but this login keychain has no wrapping key — re-enter the API key.")
+            guard let secret = try? fileSecret() else {
+                log("The credential key file is missing — re-enter the API key.")
                 return nil
             }
             do {
                 let clear = try open(envelope, using: key(from: secret, salt: envelope.salt))
                 return try JSONDecoder().decode(ServerCredentials.self, from: clear)
+            } catch {
+                log("Stored credentials could not be decrypted: \(error.localizedDescription)")
+                return nil
+            }
+
+        case 2:
+            // Keychain-held secret (one release only). Read it once, re-wrap as v3, drop the item.
+            guard let secret = readKeychainSecret() else {
+                log("Credentials were wrapped with a keychain item that is gone — re-enter the API key.")
+                return nil
+            }
+            do {
+                let clear = try open(envelope, using: keyV2(from: secret, salt: envelope.salt))
+                let credentials = try JSONDecoder().decode(ServerCredentials.self, from: clear)
+                if (try? saveLocked(credentials)) != nil {
+                    log("Migrated stored credentials off the keychain.")
+                    deleteKeychainSecret()
+                }
+                return credentials
             } catch {
                 log("Stored credentials could not be decrypted: \(error.localizedDescription)")
                 return nil
@@ -135,16 +165,13 @@ final class CredentialStore {
         let salt = Self.randomSalt()
         let plaintext = try JSONEncoder().encode(credentials)
 
-        if let secret = try? wrappingSecret() {
-            let sealed = try seal(plaintext, using: key(from: secret, salt: salt))
-            try write(Envelope(version: currentVersion, salt: salt, payload: sealed))
-        } else {
-            // Degrade the protection, never the app: without a keychain secret we fall back to the
-            // machine-derived key, exactly as v1 did.
-            log("Keychain unavailable — credentials will be encrypted with the machine-derived key only.")
-            let sealed = try seal(plaintext, using: legacyKey(salt: salt))
-            try write(Envelope(version: 1, salt: salt, payload: sealed))
+        guard let secret = try? fileSecret() else {
+            // The key file lives next to the credentials file; if it cannot be written, the file
+            // system is broken in a way the user should hear about.
+            throw AppError.keychainError("Could not create the credential key file")
         }
+        let sealed = try seal(plaintext, using: key(from: secret, salt: salt))
+        try write(Envelope(version: currentVersion, salt: salt, payload: sealed))
     }
 
     private func write(_ envelope: Envelope) throws {
@@ -179,7 +206,8 @@ final class CredentialStore {
 
     // MARK: - Crypto
 
-    private static let aad = Data("ImmiCloud.credentials.v2".utf8)
+    private static let aad = Data("ImmiCloud.credentials.v3".utf8)
+    private static let aadV2 = Data("ImmiCloud.credentials.v2".utf8)
 
     private func seal(_ plaintext: Data, using key: SymmetricKey) throws -> Data {
         guard let combined = try AES.GCM.seal(
@@ -194,15 +222,30 @@ final class CredentialStore {
 
     private func open(_ envelope: Envelope, using key: SymmetricKey) throws -> Data {
         let box = try AES.GCM.SealedBox(combined: envelope.payload)
-        // v1 files were sealed without AAD; try both so a legacy file is never rejected on a
-        // technicality.
-        if envelope.version == 1, (try? AES.GCM.open(box, using: key)) != nil {
+        switch envelope.version {
+        case 1:
+            // v1 was sealed without AAD.
             return try AES.GCM.open(box, using: key)
+        case 2:
+            return try AES.GCM.open(box, using: key, authenticating: Self.aadV2)
+        default:
+            return try AES.GCM.open(box, using: key, authenticating: Self.aad)
         }
-        return try AES.GCM.open(box, using: key, authenticating: Self.aad)
     }
 
+    /// v3: the secret file *and* this machine both go into the key material.
     private func key(from secret: Data, salt: Data) -> SymmetricKey {
+        let material = SHA256.hash(data: secret + Data(Self.machineSecret().utf8))
+        return HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: Data(material)),
+            salt: salt,
+            info: Data("ImmiCloud.credentials.v3".utf8),
+            outputByteCount: 32
+        )
+    }
+
+    /// v2: the secret alone (it used to be in the keychain).
+    private func keyV2(from secret: Data, salt: Data) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(
             inputKeyMaterial: SymmetricKey(data: SHA256.hash(data: secret)),
             salt: salt,
@@ -224,9 +267,26 @@ final class CredentialStore {
 
     // MARK: - Keychain
 
-    private func wrappingSecret() throws -> Data {
-        if let existing = readKeychainSecret() { return existing }
-        return try createKeychainSecret()
+    /// The 32-byte secret, created on first use and kept 0600 beside the encrypted file.
+    private func fileSecret() throws -> Data {
+        if let existing = try? Data(contentsOf: secretFileURL), existing.count >= 32 {
+            return existing
+        }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw AppError.keychainError("Could not generate a credential key")
+        }
+        let secret = Data(bytes)
+        let directory = secretFileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard FileManager.default.createFile(
+            atPath: secretFileURL.path,
+            contents: secret,
+            attributes: [.posixPermissions: 0o600]
+        ) else {
+            throw AppError.keychainError("Could not write the credential key file")
+        }
+        return secret
     }
 
     private func readKeychainSecret() -> Data? {
@@ -241,35 +301,6 @@ final class CredentialStore {
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data, !data.isEmpty else { return nil }
         return data
-    }
-
-    @discardableResult
-    private func createKeychainSecret() throws -> Data {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
-            throw AppError.keychainError("Could not generate a random wrapping key")
-        }
-        let secret = Data(bytes)
-
-        let attributes: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecValueData as String: secret,
-            // After first unlock: a menu-bar app has to read this without the user unlocking again
-            // mid-session. ThisDeviceOnly keeps it out of keychain backups on other machines; the
-            // file itself is re-enterable, so that is the right trade.
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
-
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        if status == errSecDuplicateItem, let existing = readKeychainSecret() {
-            return existing
-        }
-        guard status == errSecSuccess || status == errSecDuplicateItem else {
-            throw AppError.keychainError("Keychain refused to store the wrapping key (status \(status))")
-        }
-        return secret
     }
 
     private func deleteKeychainSecret() {

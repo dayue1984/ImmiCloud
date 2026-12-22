@@ -1020,6 +1020,38 @@ actor LedgerStore {
         return conflict
     }
 
+    /// Records a detected conflict, unless an unresolved one of the same kind is already there.
+    ///
+    /// Reconciliation runs on demand, so the same mismatch is found again on every run; without this
+    /// the conflict list would grow by one duplicate row each time.
+    @discardableResult
+    func recordConflictIfNew(
+        localAssetId: String,
+        immichAssetId: String?,
+        conflictType: ConflictType,
+        localFingerprint: String? = nil,
+        serverChecksum: String? = nil
+    ) throws -> Bool {
+        try db().write { db in
+            let existing = try SyncConflict
+                .filter(SyncConflict.Columns.localAssetId == localAssetId)
+                .filter(SyncConflict.Columns.conflictType == conflictType.rawValue)
+                .filter(SyncConflict.Columns.resolvedAt == nil)
+                .fetchCount(db)
+            guard existing == 0 else { return false }
+
+            var conflict = SyncConflict(
+                localAssetId: localAssetId,
+                immichAssetId: immichAssetId,
+                conflictType: conflictType,
+                localFingerprint: localFingerprint,
+                serverChecksum: serverChecksum
+            )
+            try conflict.insert(db)
+            return true
+        }
+    }
+
     func resolveConflict(id: Int64, resolution: ConflictResolution) throws {
         try db().write { db in
             guard var conflict = try SyncConflict.fetchOne(db, key: id) else { return }

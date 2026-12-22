@@ -214,7 +214,7 @@ struct ServerDiffView: View {
 
                     if !selectedOrphanIds.isEmpty {
                         Button(String(format: T("Delete Selected (%d)"), selectedOrphanIds.count)) {
-                            showingDeleteConfirm = true
+                            requestDelete()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -435,6 +435,18 @@ struct ServerDiffView: View {
         }
     }
 
+    /// Asks first, and refuses a delete that is large enough to be an accident rather than a
+    /// cleanup — after a ledger reset every server asset is "orphaned".
+    private func requestDelete() {
+        let total = result?.serverAssetCount ?? appState.ledgerStats.uploadedCount
+        if let refusal = OrphanDeletionPolicy.refusal(count: selectedOrphanIds.count, serverAssetCount: total) {
+            errorMessage = refusal
+            AppLogger.shared.warning("Refused a bulk delete: \(refusal)", category: "Reconciliation")
+            return
+        }
+        showingDeleteConfirm = true
+    }
+
     private func deleteSelectedOrphans() async {
         guard !selectedOrphanIds.isEmpty, appState.hasValidCredentials else { return }
 
@@ -446,6 +458,7 @@ struct ServerDiffView: View {
             try await engine.deleteOrphanedAssets(ids: Array(selectedOrphanIds))
             // Re-run reconciliation to refresh
             await runReconciliation()
+            await appState.refreshConflictCount()
         } catch {
             errorMessage = ErrorText.describe(error)
         }

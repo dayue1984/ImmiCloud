@@ -262,6 +262,7 @@ enum ChineseStrings {
         "That resolution could not be applied — see the log.": "这个处理没能执行，详见日志。",
         "This server address is plain HTTP — the API key is sent unencrypted. Use HTTPS if the server is reachable from outside your network.": "这个服务器地址是明文 HTTP——API Key 会以未加密方式发送。如果服务器能从外网访问，请改用 HTTPS。",
         "Upload timed out:": "上传超时：",
+        "Refusing to delete %d of %d server assets at once (limit %d). Narrow the selection or delete them in Immich itself.": "一次删除 %d 项（服务器共 %d 项）超出上限 %d，已拒绝。请缩小选择范围，或直接在 Immich 里删除。",
         "Failed Uploads": "上传失败",
         "These assets could not be uploaded. Retrying is worth a try when the server or the network was down; if the item no longer exists in the photo library it cannot be retried at all.": "这些素材没能上传。如果当时服务器或网络出了故障，重试通常能成功；如果原图已经不在照片库里，就再也无法重试了。",
         "Nothing has failed": "没有失败的上传",

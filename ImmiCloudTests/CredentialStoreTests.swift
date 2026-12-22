@@ -16,11 +16,6 @@ final class CredentialStoreTests: XCTestCase {
         // A unique service name keeps the test's keychain item away from the app's real one.
         service = "com.immicloud.tests.\(UUID().uuidString)"
 
-        // CI runners can have no usable login keychain; these tests are about our format, so skip
-        // rather than fail the build there.
-        guard keychainIsUsable() else {
-            throw XCTSkip("No usable keychain on this machine")
-        }
     }
 
     override func tearDown() async throws {
@@ -30,19 +25,6 @@ final class CredentialStoreTests: XCTestCase {
         ]
         SecItemDelete(deleteQuery as CFDictionary)
         if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
-    }
-
-    private func keychainIsUsable() -> Bool {
-        let probeService = "com.immicloud.tests.probe.\(UUID().uuidString)"
-        let attributes: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: probeService,
-            kSecAttrAccount as String: "probe",
-            kSecValueData as String: Data([0x01]),
-        ]
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        SecItemDelete(attributes as CFDictionary)
-        return status == errSecSuccess
     }
 
     private func makeStore() -> CredentialStore {
@@ -79,13 +61,23 @@ final class CredentialStoreTests: XCTestCase {
         XCTAssertEqual(makeStore().load(), credentials)
     }
 
-    func testDeletingRemovesTheFileAndTheKeychainItem() throws {
+    func testTheKeyFileIsOwnerReadableOnly() throws {
+        try makeStore().save(ServerCredentials(serverURL: "https://h", apiKey: "k"))
+        let keyURL = tempDir.appendingPathComponent("credentials.key")
+        let attributes = try FileManager.default.attributesOfItem(atPath: keyURL.path)
+        let mode = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        XCTAssertEqual(mode & 0o077, 0, "the key file must not be group/world readable")
+        XCTAssertEqual((attributes[.size] as? NSNumber)?.intValue, 32)
+    }
+
+    func testDeletingRemovesBothFiles() throws {
         let store = makeStore()
         try store.save(ServerCredentials(serverURL: "https://h", apiKey: "k"))
         XCTAssertTrue(store.fileExists)
 
         store.delete()
         XCTAssertFalse(store.fileExists)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("credentials.key").path))
         XCTAssertNil(makeStore().load())
     }
 }
