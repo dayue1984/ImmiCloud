@@ -50,6 +50,9 @@ struct RetryPolicy {
             case .assetDataUnavailable:
                 // Photos answered and had nothing: retrying the same asset changes nothing.
                 return false
+            case .uploadTimedOut:
+                // A file too large to finish in one attempt would just cost another hour.
+                return false
             default:
                 return false
             }

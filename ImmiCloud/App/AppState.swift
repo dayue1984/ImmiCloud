@@ -24,6 +24,14 @@ final class AppState: SyncHost {
     /// to enter the API key again. Surfaced as a banner, not just a log line: silently skipping
     /// every scheduled sync for days is not acceptable.
     var credentialsUnreadable = false
+    /// The API key travels in a header. Over plain HTTP on a LAN that is readable by anything on
+    /// the path — allowed, because a NAS on your own network is a normal setup, but not silent.
+    var usesPlainHTTP: Bool {
+        guard let url = URL(string: serverURL.trimmingCharacters(in: .whitespaces)),
+              url.scheme?.lowercased() == "http" else { return false }
+        let host = (url.host ?? "").lowercased()
+        return !(host == "localhost" || host == "127.0.0.1" || host == "::1")
+    }
     var hasValidCredentials: Bool {
         !serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -43,6 +51,15 @@ final class AppState: SyncHost {
             if SyncWorkerClient.isRunning {
                 SyncWorkerClient.terminateAll()
                 AppLogger.shared.info("Sync worker stopped on request", category: "Sync")
+                // The worker cannot write its own closing row, and left in progress it showed up in
+                // History as "Failed — 0 uploaded" even after a clean stop.
+                Task { [weak self] in
+                    _ = try? await LedgerStore.shared.closeOrphanedSyncSessions(
+                        status: .cancelled,
+                        reason: "Stopped by the user"
+                    )
+                    _ = self
+                }
             }
         }
     }
@@ -239,6 +256,56 @@ final class AppState: SyncHost {
             self.ledgerStats = stats
         } catch {
             AppLogger.shared.error("Failed to load ledger stats: \(ErrorText.describe(error))", category: "Ledger")
+        }
+    }
+
+    // MARK: - Conflict Resolution
+
+    /// Carries out a resolution and then records it.
+    ///
+    /// The two destructive options used to only stamp `resolution` on the row, so the sheet closed
+    /// with a green "Resolved" while nothing had happened on the server. This returns false when the
+    /// server call fails, so the sheet can say so instead of dismissing.
+    func resolveConflict(_ conflict: SyncConflict, with resolution: ConflictResolution) async -> Bool {
+        guard let conflictId = conflict.id else { return false }
+
+        do {
+            switch resolution {
+            case .skip:
+                break
+
+            case .deleteServer:
+                guard let immichId = conflict.immichAssetId, !immichId.isEmpty else {
+                    throw AppError.conflictResolutionFailed("This conflict has no server asset to delete")
+                }
+                let client = ImmichClient(baseURL: serverURL, apiKey: apiKey)
+                try await client.deleteAssets(ids: [immichId], force: false)
+                // Recorded as ignored so the next sync does not put it straight back.
+                try await LedgerStore.shared.markAsIgnored(localAssetId: conflict.localAssetId)
+
+            case .reUpload:
+                if let immichId = conflict.immichAssetId, !immichId.isEmpty {
+                    let client = ImmichClient(baseURL: serverURL, apiKey: apiKey)
+                    try await client.deleteAssets(ids: [immichId], force: false)
+                }
+                try await LedgerStore.shared.resetForReUpload(localAssetId: conflict.localAssetId)
+
+            case .keepBoth:
+                // Local becomes uploadable again; the server copy stays where it is.
+                try await LedgerStore.shared.resetForReUpload(localAssetId: conflict.localAssetId)
+            }
+
+            try await LedgerStore.shared.resolveConflict(id: conflictId, resolution: resolution)
+            AppLogger.shared.info("Conflict \(conflictId) resolved with: \(resolution.rawValue)", category: "Conflict")
+            await refreshLedgerStats()
+            await refreshConflictCount()
+            return true
+        } catch {
+            AppLogger.shared.error(
+                "Conflict \(conflictId) could not be resolved (\(resolution.rawValue)): \(ErrorText.describe(error))",
+                category: "Conflict"
+            )
+            return false
         }
     }
 

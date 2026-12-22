@@ -397,7 +397,7 @@ struct AssetDetailView: View {
 
     private func metadataRow(_ label: String, value: String) -> some View {
         HStack(alignment: .top) {
-            Text(label)
+            Text(T(label))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(width: 80, alignment: .trailing)

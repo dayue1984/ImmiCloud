@@ -214,6 +214,17 @@ actor PhotoLibraryService {
         )
     }
 
+    /// The named assets, in library order. Used by selective sync so a run over 12 chosen photos
+    /// does not first enumerate and hold all 28,800.
+    func fetchAssets(withLocalIdentifiers ids: [String]) async -> [PHAsset] {
+        guard !ids.isEmpty else { return [] }
+        var assets: [PHAsset] = []
+        assets.reserveCapacity(ids.count)
+        let result = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        result.enumerateObjects { asset, _, _ in assets.append(asset) }
+        return assets
+    }
+
     /// Which of these identifiers the library still holds.
     ///
     /// Items in "Recently Deleted" are not returned, which is the point: a failed upload whose

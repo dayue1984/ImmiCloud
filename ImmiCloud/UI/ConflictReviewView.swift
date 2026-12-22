@@ -144,7 +144,7 @@ private struct ConflictRow: View {
                     .lineLimit(1)
 
                 HStack(spacing: 8) {
-                    Text(conflict.typeEnum?.displayName ?? conflict.conflictType)
+                    Text(T(conflict.typeEnum?.displayName ?? conflict.conflictType))
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -153,7 +153,7 @@ private struct ConflictRow: View {
                         .foregroundStyle(.tertiary)
 
                     if let resolution = conflict.resolutionEnum {
-                        Text(resolution.displayName)
+                        Text(T(resolution.displayName))
                             .font(.caption2)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)

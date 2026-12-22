@@ -117,6 +117,15 @@ final class SyncEngine {
         let isDryRun = host.config.isDryRun
         let filterConfig = host.config.filterConfig
         sessionBytesTransferred = 0
+        checkpointCounter = 0
+        pendingCheckpointIds.removeAll(keepingCapacity: true)
+
+        if !resuming {
+            // A checkpoint left by an earlier run (often a dry run, whose ids were never uploaded)
+            // would otherwise be appended to, and "Resume" would skip assets that have no ledger
+            // row at all.
+            SyncCheckpoint.clear()
+        }
 
         // Create sync session for progress persistence
         do {
@@ -148,7 +157,53 @@ final class SyncEngine {
             return
         }
 
-        let fetchResult = await PhotoLibraryService.shared.fetchAssets(after: host.config.startDate, filterConfig: filterConfig)
+        // Selection is loaded before fetching: "Selective Only" must not enumerate the whole
+        // library first, and "Combined" has to add the selection to whatever the filters return.
+        var selectedAssetIds: Set<String> = []
+        if filterConfig.syncMode == .selectiveOnly || filterConfig.syncMode == .combined {
+            do {
+                selectedAssetIds = try await LedgerStore.shared.getSelectedAssetIds()
+                AppLogger.shared.info("Selective sync: \(selectedAssetIds.count) assets selected", category: "Sync")
+            } catch {
+                AppLogger.shared.warning("Failed to load selected assets: \(ErrorText.describe(error))", category: "Sync")
+            }
+        }
+
+        let fetchResult: PhotoLibraryService.FetchResult
+        if filterConfig.syncMode == .selectiveOnly {
+            let selected = await PhotoLibraryService.shared.fetchAssets(
+                withLocalIdentifiers: Array(selectedAssetIds)
+            )
+            fetchResult = PhotoLibraryService.FetchResult(
+                assets: selected,
+                totalInLibrary: selected.count,
+                filteredOut: 0
+            )
+            if selected.isEmpty {
+                AppLogger.shared.warning("Selective sync is on but nothing is selected — nothing to do", category: "Sync")
+            }
+        } else {
+            let filtered = await PhotoLibraryService.shared.fetchAssets(
+                after: host.config.startDate,
+                filterConfig: filterConfig
+            )
+            if filterConfig.syncMode == .combined, !selectedAssetIds.isEmpty {
+                // Selected assets are synced even when a filter would have excluded them.
+                let known = Set(filtered.assets.map(\.localIdentifier))
+                let extraIds = selectedAssetIds.subtracting(known)
+                let extra = await PhotoLibraryService.shared.fetchAssets(withLocalIdentifiers: Array(extraIds))
+                if !extra.isEmpty {
+                    AppLogger.shared.info("Combined sync: adding \(extra.count) selected assets outside the filters", category: "Sync")
+                }
+                fetchResult = PhotoLibraryService.FetchResult(
+                    assets: filtered.assets + extra,
+                    totalInLibrary: filtered.totalInLibrary + extra.count,
+                    filteredOut: filtered.filteredOut
+                )
+            } else {
+                fetchResult = filtered
+            }
+        }
 
         AppLogger.shared.info(
             "Scanned \(fetchResult.assets.count) assets (\(fetchResult.filteredOut) filtered by Start Date, \(fetchResult.totalInLibrary) total in library)",
@@ -166,17 +221,6 @@ final class SyncEngine {
         let checkpoint: SyncCheckpoint? = resuming ? SyncCheckpoint.load() : nil
         if let checkpoint {
             AppLogger.shared.info("Resuming from checkpoint: \(checkpoint.processedAssetIds.count) assets already processed", category: "Sync")
-        }
-
-        // Load selected asset IDs for selective sync mode
-        var selectedAssetIds: Set<String> = []
-        if filterConfig.syncMode == .selectiveOnly || filterConfig.syncMode == .combined {
-            do {
-                selectedAssetIds = try await LedgerStore.shared.getSelectedAssetIds()
-                AppLogger.shared.info("Selective sync: \(selectedAssetIds.count) assets selected", category: "Sync")
-            } catch {
-                AppLogger.shared.warning("Failed to load selected assets: \(ErrorText.describe(error))", category: "Sync")
-            }
         }
 
         // PERF: one query for the whole ledger instead of one per asset.
@@ -519,6 +563,7 @@ final class SyncEngine {
             let uploadStart = Date()
 
             let response: ImmichUploadResponse
+            do {
             if let fileURL = materialized.fileURL {
                 response = try await client.uploadAsset(
                     fileURL: fileURL,
@@ -534,6 +579,13 @@ final class SyncEngine {
                     creationDate: phAsset.creationDate,
                     mediaType: mediaType,
                     deviceAssetId: localId
+                )
+            }
+            } catch let error as URLError where error.code == .timedOut && assetSize > 500_000_000 {
+                // Retrying a multi-gigabyte upload that already timed out once costs another hour
+                // and a second full transfer. Report it and leave it for the user.
+                throw AppError.uploadTimedOut(
+                    "\(filename) (\(sizeStr)) — not retrying a file this large in the same run"
                 )
             }
 
@@ -715,7 +767,22 @@ final class SyncEngine {
 
     private func handleCancellation() {
         AppLogger.shared.warning("Sync cancelled by user", category: "Sync")
+        // Persist what was processed since the last 200-id flush: a resume after Stop used to
+        // re-check everything since that boundary.
+        flushCheckpointTail()
         finishSync(phase: .idle)
+    }
+
+    private func flushCheckpointTail() {
+        guard !pendingCheckpointIds.isEmpty else { return }
+        let batch = pendingCheckpointIds
+        pendingCheckpointIds.removeAll(keepingCapacity: true)
+        SyncCheckpoint.append(
+            assetIds: batch,
+            timestamp: Date(),
+            totalAssets: host.syncProgress.totalAssets,
+            isDryRun: host.config.isDryRun
+        )
     }
 
     /// Force upload a single asset by localAssetId, bypassing normal sync pipeline.

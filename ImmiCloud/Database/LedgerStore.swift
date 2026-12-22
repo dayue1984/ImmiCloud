@@ -473,7 +473,11 @@ actor LedgerStore {
             // 35k strings at peak (Rows, [String], Set) for no reason.
             Set(try String.fetchAll(
                 db,
-                sql: "SELECT localAssetId FROM ledger WHERE status IN ('ignored', 'uploaded', 'blocked')"
+                sql: """
+                    SELECT localAssetId FROM ledger
+                     WHERE status IN ('ignored', 'uploaded', 'blocked')
+                        OR (status = 'failed' AND uploadAttemptCount >= \(Self.automaticRetryLimit))
+                    """
             ))
         }
     }
@@ -603,6 +607,10 @@ actor LedgerStore {
         }
     }
 
+    /// After this many failed attempts an asset is left alone until the user asks for a retry;
+    /// otherwise a corrupt file is re-downloaded from iCloud on every single sync.
+    static let automaticRetryLimit = 5
+
     private static func placeholders(count: Int) -> String {
         Array(repeating: "?", count: count).joined(separator: ",")
     }
@@ -712,7 +720,12 @@ actor LedgerStore {
     /// A crash or a force-quit leaves a session with no completedAt forever. Close
     /// them on launch so the history does not accumulate phantom "in progress" runs.
     @discardableResult
-    func closeOrphanedSyncSessions() throws -> Int {
+    /// Closes sessions left in progress. A run the user stopped is not a failure, so the caller
+    /// says which it was.
+    func closeOrphanedSyncSessions(
+        status: SyncSessionStatus = .failed,
+        reason: String = "Interrupted before it could finish"
+    ) throws -> Int {
         try db().write { db in
             try db.execute(
                 sql: """
@@ -721,9 +734,9 @@ actor LedgerStore {
                      WHERE status = ?
                     """,
                 arguments: [
-                    SyncSessionStatus.failed.rawValue,
+                    status.rawValue,
                     Date(),
-                    "Interrupted before it could finish",
+                    reason,
                     SyncSessionStatus.inProgress.rawValue
                 ]
             )

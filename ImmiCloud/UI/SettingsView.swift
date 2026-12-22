@@ -179,6 +179,15 @@ struct SettingsView: View {
                         }
                 }
 
+                if appState.usesPlainHTTP {
+                    Label(
+                        T("This server address is plain HTTP — the API key is sent unencrypted. Use HTTPS if the server is reachable from outside your network."),
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                }
+
                 LabeledContent(T("API Key")) {
                     SecureField(T("Enter API Key"), text: $editingAPIKey)
                         .textFieldStyle(.roundedBorder)
@@ -221,6 +230,19 @@ struct SettingsView: View {
 
         return GroupBox(T("Sync Configuration")) {
             VStack(alignment: .leading, spacing: 12) {
+                // What a sync covers. The Selective Sync screen has always written a selection into
+                // the ledger; until this picker existed nothing ever read the mode that uses it.
+                Picker(T("What to Sync"), selection: $appState.config.filterConfig.syncMode) {
+                    Text(T("Everything that passes the filters"))
+                        .tag(FilterConfig.SyncMode.filterBased)
+                    Text(T("Only the assets I selected"))
+                        .tag(FilterConfig.SyncMode.selectiveOnly)
+                    Text(T("My selection, plus everything that passes the filters"))
+                        .tag(FilterConfig.SyncMode.combined)
+                }
+                .pickerStyle(.menu)
+                .help(T("\"Only the assets I selected\" ignores the filters below; \"My selection, plus…\" syncs both"))
+
                 // Start Date with enable/disable toggle
                 HStack {
                     Toggle(T("Enable Start Date Filter"), isOn: $showStartDate)

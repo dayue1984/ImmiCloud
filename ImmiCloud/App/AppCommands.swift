@@ -5,6 +5,10 @@ struct AppCommands: Commands {
     @Binding var showHelpGuide: Bool
 
     var body: some Commands {
+        // Reading the language here makes the command graph depend on it: menus used to keep the
+        // old language until the app was relaunched, because nothing invalidated them.
+        let _ = LanguageManager.shared.language
+
         // Navigation commands
         CommandMenu(T("Appearance")) {
             ForEach(AppearanceMode.allCases) { mode in

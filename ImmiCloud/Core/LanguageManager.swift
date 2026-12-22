@@ -75,6 +75,7 @@ extension Notification.Name {
 /// so the same call sites can return Chinese without touching every view, and
 /// fall back to the original implementation whenever a key has no entry.
 @MainActor
+@Observable
 final class LanguageManager {
     static let shared = LanguageManager()
 

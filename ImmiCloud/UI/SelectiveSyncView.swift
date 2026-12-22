@@ -63,6 +63,8 @@ struct SelectiveSyncView: View {
             Text(T("Selective Sync"))
                 .font(.headline)
 
+            selectionStateLabel
+
             Spacer()
 
             Toggle(T("Show Selected Only"), isOn: $showOnlySelected)
@@ -185,6 +187,29 @@ struct SelectiveSyncView: View {
                 AppLogger.shared.error("Failed to clear selection: \(ErrorText.describe(error))", category: "UI")
             }
         }
+    }
+
+    /// A selection that the sync mode does not read is worse than no selection at all: it looks
+    /// like it is doing something.
+    private var selectionStateLabel: some View {
+        Group {
+            switch appState.config.filterConfig.syncMode {
+            case .selectiveOnly, .combined:
+                Label(T("Selection is in effect"), systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            case .filterBased:
+                HStack(spacing: 6) {
+                    Label(T("Not used by sync yet"), systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.orange)
+                    Button(T("Sync only selected")) {
+                        appState.config.filterConfig.syncMode = .selectiveOnly
+                        AppLogger.shared.info("Sync scope switched to selective", category: "Config")
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+        }
+        .font(.caption)
     }
 
     // MARK: - Data Loading

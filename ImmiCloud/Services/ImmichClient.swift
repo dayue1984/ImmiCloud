@@ -452,7 +452,12 @@ actor ImmichClient {
 
                 let config = URLSessionConfiguration.default
                 config.timeoutIntervalForRequest = 60
-                config.timeoutIntervalForResource = 3600
+                // A flat hour capped every upload of a big video on a slow link: the transfer was
+                // killed just before finishing, then retried from byte zero. Size the cap to the
+                // body at a pessimistic 300 KB/s, with headroom.
+                let bodyBytes = (try? FileManager.default
+                    .attributesOfItem(atPath: bodyFileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+                config.timeoutIntervalForResource = max(3600, Double(bodyBytes) / 300_000.0 * 3)
 
                 let delegateQueue = OperationQueue()
                 delegateQueue.maxConcurrentOperationCount = 1

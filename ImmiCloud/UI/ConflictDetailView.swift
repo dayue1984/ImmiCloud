@@ -48,7 +48,7 @@ struct ConflictDetailView: View {
                 .foregroundStyle(iconColor)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(conflict.typeEnum?.displayName ?? "Conflict")
+                Text(T(conflict.typeEnum?.displayName ?? "Conflict"))
                     .font(.headline)
                 Text(T("Detected:") + " " + conflict.detectedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)
@@ -231,21 +231,16 @@ struct ConflictDetailView: View {
         errorMessage = nil
         defer { isResolving = false }
 
-        do {
-            try await LedgerStore.shared.resolveConflict(id: conflictId, resolution: resolution)
-            AppLogger.shared.info("Conflict \(conflictId) resolved with: \(resolution.rawValue)", category: "Conflict")
-
-            // "Re-upload local" is the only resolution that touches the server from here;
-            // delete/skip/keep-both are recorded as a decision for the next reconciliation.
-            if resolution == .reUpload {
-                await appState.forceReUpload(localAssetId: conflict.localAssetId)
-            }
-
-            await onResolved()
-            dismiss()
-        } catch {
-            errorMessage = ErrorText.describe(error)
+        // "Delete from server", "Keep both" and "Re-upload" all do their work on the server or in
+        // the ledger; the sheet only closes when that actually succeeded.
+        let succeeded = await appState.resolveConflict(conflict, with: resolution)
+        guard succeeded else {
+            errorMessage = T("That resolution could not be applied — see the log.")
+            return
         }
+
+        await onResolved()
+        dismiss()
     }
 
     // MARK: - Helpers
