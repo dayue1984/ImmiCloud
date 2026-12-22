@@ -18,6 +18,26 @@ under "Unreleased" and is written into the next version in one pass.
 
 ---
 
+## 未发布 / Unreleased
+
+### 中文
+
+- **上传失败有地方处理了**：概览页「失败」卡片可以点开，列出每一条的失败原因和已尝试次数，提供「全部重试」（重新排队并立即开始同步）和「全部忽略」。同步开始时还会自动核对：素材如果已经不在照片库里（删除或在「最近删除」），直接结清为忽略，不再让失败数永远挂着。
+- **服务器凭据读不出来会明说**：凭据的加密密钥绑定本机硬件 UUID，换电脑后旧的 `credentials.enc` 无法解密。以前只写一行日志，然后每 6 小时静默跳过同步；现在概览页顶部有红色横幅和「打开设置」按钮。
+- **内存**：服务器核对只读三列，不再把 2.9 万行完整记录读进内存（约 15 MB）；历史列表保留 2,000 行窗口；服务器差异页改成懒加载并只渲染前 500 行；选择性同步的筛选结果缓存（原来每次界面刷新都重筛 2.9 万张）；预览页离开即释放素材列表；缩略图缓存上限 600 张/48 MB → 200 张/16 MB；日志页改成轮询，不再为每条日志新建任务；缩略图请求随行一起取消。
+- **上传**：照片改为落临时文件后流式上传，内存里不再同时留三份同样的字节；上传体拼好后立即删除源文件，4 GB 视频不再同时占两份磁盘；每次同步开始清扫上次中断留下的临时文件。
+- **快照**：恢复前自动做的那份安全副本不再会被每小时清理删掉。
+
+### English
+
+- **Failed uploads are now actionable**: the dashboard's Failed tile opens a list with the reason and attempt count for each item, with Retry All (re-queue and sync now) and Ignore All. At the start of every sync, failures whose asset has left the library are closed out as ignored with that reason.
+- **Unreadable credentials say so**: the wrapping key is derived from this Mac's hardware UUID, so a `credentials.enc` from another machine cannot be decrypted. That used to be a log line and six-hourly silent skips; it is now a banner with a button to Settings.
+- **Memory**: reconciliation reads three columns instead of 29k full records (~15 MB); the history list keeps a 2,000-row window; server-diff rows are lazy and capped at 500; the selective-sync filter is memoised; the preview tab releases its asset list on leave; thumbnail cache 600/48 MB → 200/16 MB; the logs view polls instead of creating a task per line; thumbnail requests cancel with their row.
+- **Uploads**: photos are materialised to a temp file and streamed, so the same bytes are no longer held three times in memory; the source file is removed as soon as the body is built, so a 4 GB video no longer occupies two copies of disk; stale temp files are swept at the start of each run.
+- **Snapshots**: the pre-restore safety copy is no longer eligible for the hourly prune.
+
+---
+
 ## 1.0.12 — 2026-12-11
 
 ### 中文
